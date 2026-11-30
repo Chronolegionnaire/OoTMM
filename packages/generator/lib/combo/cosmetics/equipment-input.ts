@@ -257,6 +257,10 @@ class EquipmentObjectEditor {
     const matrix = new Uint8Array(0x40);
     const integers = new DataView(matrix.buffer);
     [0, 0, -1, 0, 1, 0, 0, 0, 0, -1, 0, 0, -y, z, x, 1].forEach((n, i) => integers.setInt16(i * 2, n));
+    return this.transformedMesh(mesh, matrix);
+  }
+
+  transformedMesh(mesh: number, matrix: Uint8Array) {
     const words = [0xda380000, this.append(matrix), 0xde000000, mesh, 0xd8380002, 0x40, 0xdf000000, 0];
     return this.appendCommands(words);
   }
@@ -1049,7 +1053,7 @@ const DIRECT_EQUIPMENT: Record<string, [string, ...string[]]> = {
   eq_bow: ['bow', 'main', 'string', 'main'],
   eq_slingshot: ['slingshot', 'main', 'string', 'main'],
   eq_hookshot: ['hookshot', 'spike', 'chain', 'reticle', 'main', 'main'],
-  eq_shield_deku: ['shield:deku', '', '', 'main'],
+  eq_shield_deku: ['shield:deku', '', 'shieldBack', 'main'],
   eq_shield_hylian_adult: ['shield:hylian', '', 'main'],
   eq_shield_mirror: ['shield:mirror', 'main'],
   eq_shield_hero: ['shield:hero', 'main'],
@@ -1064,13 +1068,10 @@ export function directEquipmentObject(game: EquipmentGame, name: string, roots: 
   const [id, ...roles] = mapping;
   const item = equipment.get(game + ':' + id);
   if (!item) return;
-  const plans = roles.map(role => role ? rootPlan(item, role) : null);
+  const plans = roles.map(role => role ? rootPlan(item, role === 'shieldBack' ? 'main' : role) : null);
   if (!plans.some(Boolean)) return;
   if (roots.length < plans.length || roots.some(root => root >>> 24 !== 0x0a || (root & 0xffffff) + 8 > stock.length))
     throw new Error('Invalid standalone equipment roots for ' + name);
-  // Standalone objects expose only these compiled display-list entry points.
-  // Rebuild from their live roots so partial overrides retain only stock
-  // geometry still used by another entry. Leave room for the public branches.
   const offsets = roots.map(root => root & 0xffffff);
   const editor = new EquipmentObjectEditor(0x0a, 0, [...offsets].sort((a, b) => a - b));
   if (name === 'eq_boomerang_flight' && !item.roles.flight?.length)
@@ -1082,7 +1083,8 @@ export function directEquipmentObject(game: EquipmentGame, name: string, roots: 
     editor.loadSegment(SEG_SOURCE, plan ? item.sourceData : null);
     if (!plan) return editor.processListAddr(root);
     if (plan === 'empty') return 0;
-    return plan.length === 1 ? editor.processListAddr(plan[0]) : editor.processList(editor.combineListsAddrs(plan));
+    const mesh = plan.length === 1 ? editor.processListAddr(plan[0]) : editor.processList(editor.combineListsAddrs(plan));
+    return roles[i] === 'shieldBack' ? editor.transformedMesh(mesh, ootEquipmentBackMatrix('child', true)) : mesh;
   });
   if (editor.flightBounds) entries[0] = editor.orientBoomerangForFlight(entries[0]);
   let backRoot = 0;
