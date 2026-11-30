@@ -40,7 +40,6 @@ export type MmModelCompactionInfo = {
 export type PreparedMmModel = {
   data: Uint8Array;
   compaction?: MmModelCompactionInfo;
-  bodyOnlyCrossGameDiagnostic?: boolean;
 };
 
 const BASE_OFFSET = 0x06000000;
@@ -1218,136 +1217,6 @@ function buildMmCompactionAttempt(
   };
 }
 
-function buildMmBodyOnlyDiagnosticAttempt(
-  prepared: PreparedMmModel,
-  age: MmModelAge,
-  maxSize: number | undefined,
-  aggressiveTextures = false,
-): MmCompactionAttempt {
-  const source = prepared.data;
-
-  if (source.length < LUT_END) {
-    throw new Error(`Cannot compact MM ${age} diagnostic model smaller than the player LUT`);
-  }
-  if (maxSize !== undefined && maxSize < LUT_END) {
-    throw new Error(`MM ${age} player model budget is smaller than the player LUT`);
-  }
-
-  const graph = new PlayerModelGraphCompactor(source, LUT_END, {
-    quantizeCi8ToCi4: true,
-    reduceIntensityTextures: aggressiveTextures,
-    downsampleTextureLevels: 0,
-    downsampleMinBytes: 0x400,
-    allowProtectedCi4UpToBytes:
-      aggressiveTextures ? Number.MAX_SAFE_INTEGER : 0x200,
-    deduplicate: true,
-    packIntoPreservedHoles: false,
-    reservedPreservedRanges: [
-      { start: 0x0000, end: LUT_END },
-    ],
-  });
-  const skeleton = collectMmSkeletonForCompaction(graph, source, age, 'preserve-all');
-  const sourceTargets = new Map<string, number>();
-
-  for (const [name, piece] of Object.entries(MM_PIECES)) {
-    if (!isCrossGamePlayerPiece(name)) {
-      continue;
-    }
-
-    const entry = piece.lut - BASE_OFFSET;
-    if (entry < LUT_START || entry + 8 > LUT_END || source[entry] !== 0xde) {
-      throw new Error(`Invalid MM ${age} body LUT entry for ${name} while diagnostic-compacting`);
-    }
-
-    const target = bufReadU32BE(source, entry + 4);
-    if ((target >>> 24) !== 0x06) {
-      throw new Error(`Invalid MM ${age} body target for ${name}: 0x${target.toString(16)}`);
-    }
-
-    graph.addDisplayListRoot(target);
-    sourceTargets.set(name, target);
-  }
-
-  const packed = graph.build(LUT_END);
-  const skeletonStart = LUT_END + packed.data.length;
-  const tableStart = alignMm16(skeletonStart + skeleton.count * 0x10);
-  const usedSize = alignMm16(tableStart + skeleton.count * 4);
-  if (maxSize !== undefined && usedSize > maxSize) {
-    throw new Error(
-      `MM ${age} body-only player model exceeds its explicit size limit: ` +
-      `0x${usedSize.toString(16)} > 0x${maxSize.toString(16)}`,
-    );
-  }
-  const output = new Uint8Array(usedSize);
-  output.set(source.subarray(0, LUT_END), 0);
-  output.set(packed.data, LUT_END);
-
-  for (const patch of packed.fixedDataPatches) {
-    output.set(patch.data, patch.offset);
-  }
-  for (const patch of packed.fixedPointerPatches) {
-    bufWriteU32BE(output, patch.offset, patch.value);
-  }
-  for (let i = 0; i < skeleton.count; ++i) {
-    const limbOffset = skeletonStart + i * 0x10;
-    const limb = new Uint8Array(skeleton.limbs[i]);
-
-    for (const pointerOffset of [0x08, 0x0c]) {
-      const address = bufReadU32BE(limb, pointerOffset);
-      if (address !== 0 && (address >>> 24) === 0x06) {
-        bufWriteU32BE(limb, pointerOffset, packed.mapAddress(address));
-      }
-    }
-
-    output.set(limb, limbOffset);
-    bufWriteU32BE(output, tableStart + i * 4, BASE_OFFSET | limbOffset);
-  }
-
-  const hierarchyOffset = HIERARCHY - BASE_OFFSET;
-  bufWriteU32BE(output, hierarchyOffset, BASE_OFFSET | tableStart);
-  output[hierarchyOffset + 4] = skeleton.count;
-  output[hierarchyOffset + 8] = 0x12;
-
-  for (const [name, piece] of Object.entries(MM_PIECES)) {
-    const entry = piece.lut - BASE_OFFSET;
-
-    if (!isCrossGamePlayerPiece(name)) {
-      writeBranch(output, entry, MM_LINK_OFFSETS.DL_DF_COMMAND);
-      continue;
-    }
-
-    const originalTarget = sourceTargets.get(name);
-    if (originalTarget === undefined) {
-      throw new Error(`Missing MM ${age} diagnostic body target for ${name}`);
-    }
-
-    writeBranch(output, entry, packed.mapAddress(originalTarget));
-  }
-
-  return {
-    model: {
-      data: output,
-      compaction: {
-        originalSize: prepared.data.length,
-        usedSize,
-        replacedPieces: mmVanillaEquipmentPieces(),
-        deduplicatedBytes: packed.stats.deduplicatedBytes,
-        holePackedBytes: packed.stats.holePackedBytes,
-        ci4TextureCount: packed.stats.ci4TextureCount,
-        reducedIntensityTextureCount: packed.stats.reducedIntensityTextureCount,
-        downsampledTextureCount: 0,
-        downsampleTextureLevels: 0,
-        downsampleMinBytes: 0,
-        textureBytesSaved: packed.stats.textureBytesSaved,
-        aggressiveTextures,
-        targetBudget:
-          age === 'adult' ? MM_ADULT_BASE_BUFFER_SIZE : undefined,
-      },
-    },
-    usedSize,
-  };
-}
-
 export function compactMmPlayerModel(
   prepared: PreparedMmModel,
   vanilla: Uint8Array,
@@ -1368,22 +1237,6 @@ export function compactMmPlayerModel(
   };
 
   const preserve = new Set(preserveEquipmentPieces);
-
-  if (prepared.bodyOnlyCrossGameDiagnostic && preserve.size === 0) {
-    const diagnostic = buildMmBodyOnlyDiagnosticAttempt(
-      prepared,
-      age,
-      undefined,
-      false,
-    );
-    if (outputBudget !== undefined && diagnostic.usedSize > outputBudget) {
-      throw new Error(
-        `MM ${age} body-only player model exceeds the available Adult Link object budget: ` +
-        `0x${diagnostic.usedSize.toString(16)} > 0x${outputBudget.toString(16)}`,
-      );
-    }
-    return finishAttempt(diagnostic);
-  }
 
   const vanillaEquipment = mmVanillaEquipmentPieces()
     .filter((name) => !preserve.has(name));
@@ -1614,7 +1467,6 @@ export function prepareMmModel(
 ): PreparedMmModel {
   let data: Uint8Array = new Uint8Array(model);
   const processed = asciiEquals(data, LUT_START, 'MODLOADER64');
-  let bodyOnlyCrossGameDiagnostic = false;
 
   if (vanilla.length < LUT_END) {
     throw new Error('Vanilla MM Human model is too small');
@@ -1632,7 +1484,6 @@ export function prepareMmModel(
       age,
       skeletonTemplate,
     );
-    bodyOnlyCrossGameDiagnostic = true;
   } else if (!processed) {
     const manifest = stockManifest ?? parseManifest(data);
     const newPipeline = scan(data, 'riggedmesh') !== -1;
@@ -1730,7 +1581,6 @@ export function prepareMmModel(
   if (data.length > vanilla.length) {
     return {
       data,
-      bodyOnlyCrossGameDiagnostic,
     };
   }
 
@@ -1740,7 +1590,6 @@ export function prepareMmModel(
 
   return {
     data: output,
-    bodyOnlyCrossGameDiagnostic,
   };
 }
 
