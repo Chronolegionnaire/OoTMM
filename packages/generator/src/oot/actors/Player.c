@@ -718,67 +718,47 @@ static void* Player_DrawChildShieldInHand(u32 handDlist)
     if (OotChildShield_GetEquippedVariant() == OOT_CHILD_SHIELD_HERO)
         return Player_CustomHandEq(handDlist, comboGetObject(CUSTOM_OBJECT_ID_EQ_SHIELD_HERO), CUSTOM_OBJECT_EQ_SHIELD_HERO_0);
 
-    dlist = Player_CustomHandEq(handDlist, comboGetObject(CUSTOM_OBJECT_ID_EQ_SHIELD_DEKU), CUSTOM_OBJECT_EQ_SHIELD_DEKU_0);
+    dlist = Player_CustomHandEq(handDlist, comboGetObject(CUSTOM_OBJECT_ID_EQ_SHIELD_DEKU), CUSTOM_OBJECT_EQ_SHIELD_DEKU_2);
     if (gSave.age == AGE_ADULT)
         dlist = Player_OffsetHeldShield(dlist);
     return dlist;
 }
 
-static void Player_OverrideCustomSheath(PlayState* play, Player* this, Gfx** dlist, int isPause)
+static u16 Player_EquippedSwordObject(void)
 {
-    void*   shield;
-    void*   sword;
-    u8      swordInUse;
-    u8      shieldOnBack;
-
-    shield = NULL;
-    sword = NULL;
-    swordInUse = !!isPause;
-
-    switch (this->leftHandType)
+    static const u16 childSwords[] = {
+        CUSTOM_OBJECT_ID_EQ_KOKIRI_SWORD, CUSTOM_OBJECT_ID_EQ_RAZOR_SWORD, CUSTOM_OBJECT_ID_EQ_GILDED_SWORD,
+    };
+    switch (gSave.info.equips.equipment.swords)
     {
-    case PLAYER_MODELTYPE_LH_SWORD:
-    case PLAYER_MODELTYPE_LH_SWORD_2:
-    case PLAYER_MODELTYPE_LH_BGS:
-        swordInUse = 1;
-        break;
+    case 1: return childSwords[OotChildSword_GetEquippedVariant()];
+    case 2: return CUSTOM_OBJECT_ID_EQ_MASTER_SWORD;
+    case 3: return gSave.info.playerData.swordHealth ? CUSTOM_OBJECT_ID_EQ_BIGGORON_SWORD : CUSTOM_OBJECT_ID_EQ_BIGGORON_SWORD_BROKEN;
+    default: return 0;
     }
+}
 
-    if (isPause)
+static u16 Player_EquippedShieldObject(void)
+{
+    switch (gSave.info.equips.equipment.shields)
     {
-        shieldOnBack = 0;
-        if (gSave.age == AGE_CHILD && gSave.info.equips.equipment.shields > 1)
-            shieldOnBack = 1;
+    case 1: return OotChildShield_GetEquippedVariant() == OOT_CHILD_SHIELD_HERO ? CUSTOM_OBJECT_ID_EQ_SHIELD_HERO : CUSTOM_OBJECT_ID_EQ_SHIELD_DEKU;
+    case 2: return CUSTOM_OBJECT_ID_EQ_SHIELD_HYLIAN_ADULT;
+    case 3: return CUSTOM_OBJECT_ID_EQ_SHIELD_MIRROR;
+    default: return 0;
     }
-    else
-        shieldOnBack = !!(this->rightHandType != PLAYER_MODELTYPE_RH_SHIELD);
-    if (shieldOnBack)
-    {
-        /* Shield on back */
-        switch (gSave.info.equips.equipment.shields)
-        {
-        case 1:
-            {
-                u8 variant;
-                variant = OotChildShield_GetEquippedVariant();
-                if (variant == OOT_CHILD_SHIELD_HERO)
-                    shield = Player_CustomEq(comboGetObject(CUSTOM_OBJECT_ID_EQ_SHIELD_HERO), CUSTOM_OBJECT_EQ_SHIELD_HERO_1);
-                else
-                    shield = Player_CustomEq(comboGetObject(CUSTOM_OBJECT_ID_EQ_SHIELD_DEKU), CUSTOM_OBJECT_EQ_SHIELD_DEKU_1);
-                break;
-            }
-        case 2:
-            if (gSave.age == AGE_CHILD)
-                shield = Player_CustomEq(comboGetObject(CUSTOM_OBJECT_ID_EQ_SHEATH_SHIELD_HYLIAN_CHILD), CUSTOM_OBJECT_EQ_SHEATH_SHIELD_HYLIAN_CHILD_0);
-            else
-                shield = Player_CustomEq(comboGetObject(CUSTOM_OBJECT_ID_EQ_SHEATH_SHIELD_HYLIAN_ADULT), CUSTOM_OBJECT_EQ_SHEATH_SHIELD_HYLIAN_ADULT_0);
-            break;
-        case 3:
-            shield = Player_CustomEq(comboGetObject(CUSTOM_OBJECT_ID_EQ_SHEATH_SHIELD_MIRROR), CUSTOM_OBJECT_EQ_SHEATH_SHIELD_MIRROR_0);
-            break;
-        }
-    }
+}
 
+static void* Player_CustomBackEquipment(u16 id)
+{
+    if (!comboHasEquipmentOverride(id))
+        return NULL;
+    return Player_CustomEq(comboGetObject(id), comboBackEquipmentDlist(id, gSave.age == AGE_ADULT));
+}
+
+static void* Player_StockSwordSheath(int swordInUse)
+{
+    void* sword = NULL;
     switch (gSave.info.equips.equipment.swords)
     {
     case 1:
@@ -807,6 +787,81 @@ static void Player_OverrideCustomSheath(PlayState* play, Player* this, Gfx** dli
         break;
     }
 
+    return sword;
+}
+
+static void Player_OverrideCustomSheath(PlayState* play, Player* this, Gfx** dlist, int isPause)
+{
+    void*   shield;
+    void*   sword;
+    void*   hilt;
+    u16     swordId;
+    u32     sheath;
+    u8      swordInUse;
+    u8      shieldOnBack;
+
+    shield = NULL;
+    sword = NULL;
+    swordInUse = !!isPause;
+
+    if (!isPause) switch (this->leftHandType)
+    {
+    case PLAYER_MODELTYPE_LH_SWORD:
+    case PLAYER_MODELTYPE_LH_SWORD_2:
+    case PLAYER_MODELTYPE_LH_BGS:
+        swordInUse = 1;
+        break;
+    }
+
+    if (isPause)
+    {
+        shieldOnBack = 0;
+        if (gSave.age == AGE_CHILD && gSave.info.equips.equipment.shields > 1)
+            shieldOnBack = 1;
+    }
+    else
+        shieldOnBack = this->rightHandType != PLAYER_MODELTYPE_RH_SHIELD ||
+            (gSave.age == AGE_CHILD && this->currentShield == 2);
+    if (shieldOnBack)
+        shield = Player_CustomBackEquipment(Player_EquippedShieldObject());
+    if (shieldOnBack && !shield)
+    {
+        /* Shield on back */
+        switch (gSave.info.equips.equipment.shields)
+        {
+        case 1:
+            {
+                u8 variant;
+                variant = OotChildShield_GetEquippedVariant();
+                if (variant == OOT_CHILD_SHIELD_HERO)
+                    shield = Player_CustomEq(comboGetObject(CUSTOM_OBJECT_ID_EQ_SHIELD_HERO), CUSTOM_OBJECT_EQ_SHIELD_HERO_1);
+                else
+                    shield = Player_CustomEq(comboGetObject(CUSTOM_OBJECT_ID_EQ_SHIELD_DEKU), CUSTOM_OBJECT_EQ_SHIELD_DEKU_1);
+                break;
+            }
+        case 2:
+            if (gSave.age == AGE_CHILD)
+                shield = Player_CustomEq(comboGetObject(CUSTOM_OBJECT_ID_EQ_SHEATH_SHIELD_HYLIAN_CHILD), CUSTOM_OBJECT_EQ_SHEATH_SHIELD_HYLIAN_CHILD_0);
+            else
+                shield = Player_CustomEq(comboGetObject(CUSTOM_OBJECT_ID_EQ_SHEATH_SHIELD_HYLIAN_ADULT), CUSTOM_OBJECT_EQ_SHEATH_SHIELD_HYLIAN_ADULT_0);
+            break;
+        case 3:
+            shield = Player_CustomEq(comboGetObject(CUSTOM_OBJECT_ID_EQ_SHEATH_SHIELD_MIRROR), CUSTOM_OBJECT_EQ_SHEATH_SHIELD_MIRROR_0);
+            break;
+        }
+    }
+
+    swordId = Player_EquippedSwordObject();
+    sheath = comboSwordSheathDlist(swordId, swordInUse, gSave.age == AGE_ADULT);
+    if (sheath)
+        sword = Player_CustomEq(comboGetObject(swordId), sheath);
+    else
+    {
+        hilt = swordInUse ? NULL : Player_CustomBackEquipment(swordId);
+        sword = Player_StockSwordSheath(swordInUse || hilt);
+        if (hilt)
+            sword = Player_CustomPair(sword, hilt);
+    }
     if (shieldOnBack && gSave.info.equips.equipment.shields == 1 && OotChildShield_GetEquippedVariant() == OOT_CHILD_SHIELD_HERO)
         *dlist = Player_CustomPair(sword, shield);
     else
@@ -861,6 +916,10 @@ static void Player_OverrideAdult(PlayState* play, Player* this, int limb, Gfx** 
     {
         if ((this->rightHandType == PLAYER_MODELTYPE_RH_SHIELD) && gSave.info.equips.equipment.shields == 1)
             *dlist = Player_DrawChildShieldInHand(DLIST_ADULT_RHAND_CLOSED);
+        if ((isPause || this->rightHandType == PLAYER_MODELTYPE_RH_SHIELD) && gSave.info.equips.equipment.shields == 2 &&
+            comboHasEquipmentOverride(CUSTOM_OBJECT_ID_EQ_SHIELD_HYLIAN_ADULT))
+            *dlist = Player_CustomHandEq(DLIST_ADULT_RHAND_CLOSED, comboGetObject(CUSTOM_OBJECT_ID_EQ_SHIELD_HYLIAN_ADULT), CUSTOM_OBJECT_EQ_SHIELD_HYLIAN_ADULT_1);
+
 
         if (this->rightHandType == PLAYER_MODELTYPE_RH_OCARINA)
             *dlist = Player_CustomHandEq(DLIST_ADULT_RHAND_OPEN, comboGetObject(CUSTOM_OBJECT_ID_EQ_OCARINA_FAIRY), CUSTOM_OBJECT_EQ_OCARINA_FAIRY_0);
@@ -870,12 +929,6 @@ static void Player_OverrideAdult(PlayState* play, Player* this, int limb, Gfx** 
             if (this->heldItemAction == 15)
                 *dlist = Player_CustomHandEq(DLIST_ADULT_RHAND_CLOSED, comboGetObject(CUSTOM_OBJECT_ID_EQ_SLINGSHOT), CUSTOM_OBJECT_EQ_SLINGSHOT_2);
         }
-    }
-
-    if (limb == PLAYER_LIMB_SHEATH)
-    {
-        if (gSave.info.equips.equipment.shields == 1 || gSave.info.equips.equipment.shields == 3 || gSave.info.equips.equipment.swords != 1 || gSharedCustomSave.extraSwordsOot)
-            Player_OverrideCustomSheath(play, this, dlist, isPause);
     }
 }
 
@@ -929,12 +982,6 @@ static void Player_OverrideChild(PlayState* play, Player* this, int limb, Gfx** 
                 *dlist = Player_CustomHandEq(DLIST_CHILD_RHAND_CLOSED, comboGetObject(CUSTOM_OBJECT_ID_EQ_BOW), CUSTOM_OBJECT_EQ_BOW_2);
         }
     }
-
-    if (limb == PLAYER_LIMB_SHEATH)
-    {
-        if (gSave.info.equips.equipment.shields == 1 || gSave.info.equips.equipment.shields == 3 || gSave.info.equips.equipment.swords != 1 || gSharedCustomSave.extraSwordsOot)
-            Player_OverrideCustomSheath(play, this, dlist, isPause);
-    }
 }
 
 static void Player_BurnDekuShieldCustom(Player* this, PlayState* play)
@@ -953,6 +1000,12 @@ PATCH_FUNC(0x80836298, Player_BurnDekuShieldCustom);
 
 static void Player_OverrideCustom(PlayState* play, Player* this, int limb, Gfx** dlist, int isPause)
 {
+    if (limb == PLAYER_LIMB_SHEATH)
+    {
+        if (gSave.info.equips.equipment.shields == 1 || gSave.info.equips.equipment.shields == 3 || gSave.info.equips.equipment.swords != 1 || gSharedCustomSave.extraSwordsOot ||
+            comboHasEquipmentOverride(Player_EquippedSwordObject()) || comboHasEquipmentOverride(Player_EquippedShieldObject()))
+            Player_OverrideCustomSheath(play, this, dlist, isPause);
+    }
     if (gSave.age == AGE_CHILD)
         Player_OverrideChild(play, this, limb, dlist, isPause);
     else
