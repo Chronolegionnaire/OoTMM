@@ -29,6 +29,7 @@ import {
 } from './oot-model-loader.ts';
 import {
   compactMmPlayerModel,
+  MM_LINK_OFFSETS,
   patchMmAdultModelTables,
   patchMmChildModelTables,
   prepareMmModel,
@@ -706,6 +707,10 @@ class CosmeticsPass {
       : stockHumanSize + this.mmEnemyModelReserve - mmGameplayKeepGrowth - direct.growth;
     await this.patchMmAdultModel(mmModels.adult, equipment, mmGameplayKeepGrowth, playerLimit);
     await this.patchMmChildModel(mmModels.child, equipment, mmGameplayKeepGrowth, playerLimit);
+
+    const spike = toU32Buffer([MM_LINK_OFFSETS.LUT_DL_HOOKSHOT_SPIKE]);
+    if (mmModels.child) this.patchSymbol('MM_CHILD_HOOKSHOT_SPIKE_DL', spike, ['mm']);
+    if (mmModels.adult || hasMmPlayerEquipment(equipment)) this.patchSymbol('MM_ADULT_HOOKSHOT_SPIKE_DL', spike, ['mm']);
 
     const size = (base: string, replacement: string) =>
       align((this.builder.fileByName(replacement) ?? this.builder.fileByNameRequired(base)).data.length, 16);

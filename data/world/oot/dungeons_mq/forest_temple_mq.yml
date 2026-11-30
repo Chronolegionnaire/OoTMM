@@ -176,7 +176,7 @@
   exits:
     "Forest Temple Climbing Block Puzzle Room Top Floor": "small_keys_forest(3)"
     "Forest Temple Wallmaster West": "soul_wallmaster"
-    "Forest Temple Floormaster Battle Room Below Hallway": "cond(hookshot_anywhere || climb_anywhere || trick(OOT_FOREST_MQ_CLIMBING_BLOCK_ROOM_TWIST_SWITCH_EARLY), event(FOREST_MQ_CLIMBING_BLOCK_ROOM_ALCOVE_SWITCH_FAR), true)"
+    "Forest Temple Floormaster Battle Room Below Hallway": "cond(setting(hookshotAnywhereOot, logical) || climb_anywhere || trick(OOT_FOREST_MQ_CLIMBING_BLOCK_ROOM_TWIST_SWITCH_EARLY), event(FOREST_MQ_CLIMBING_BLOCK_ROOM_ALCOVE_SWITCH_FAR), true)"
     "Forest Temple Western Twisting Hallway Red Poe Side": "event(FOREST_MQ_CLIMBING_BLOCK_ROOM_ALCOVE_SWITCH_CLOSE) || event(FOREST_MQ_CLIMBING_BLOCK_ROOM_ALCOVE_SWITCH_EARLY)"
   locations:
     "MQ Forest Temple Boss Key Chest": "event(FOREST_MQ_CLIMBING_BLOCK_ROOM_ALCOVE_SWITCH_FAR)"
