@@ -1,4 +1,5 @@
 #include <combo.h>
+#include <combo/dma.h>
 
 int comboMultibyteCharSize(u8 c)
 {
@@ -31,13 +32,36 @@ static int DisplayTextBox_LoadFile(u8* dst, u32 vromAddr, u32 size)
     u8 c;
     int len;
 
+    u8* start = dst;
+    int foreign = (vromAddr & VROM_FOREIGN_OFFSET) != 0;
     ret = LoadFile(buffer, vromAddr, size);
     *dst++ = 8;
 
-    i = 0;
+    i = foreign ? 11 : 0; /* Skip Tatl's textbox header. */
     while (i < size)
     {
         c = buffer[i++];
+        if (foreign)
+        {
+            if (c == 0xbf)
+            {
+                *dst++ = 2;
+                gPlay->msgCtx.msgLength = dst - start;
+                break;
+            }
+            if (c < 0x10)
+            {
+                *dst++ = 5;
+                *dst++ = c == 5 ? 0x44 : 0x40 + c;
+                continue;
+            }
+            if (c == 0x13)
+                continue;
+            if (c == 0x11)
+                c = 1;
+            if (c == 0x12)
+                c = 4;
+        }
         if (c == 0x10)
         {
             *dst++ = 9;
