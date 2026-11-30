@@ -422,7 +422,6 @@ export function enableModelOotLinkAdult(builder: RomBuilder, dfAddr: number) {
   patchPtrLo(fileArmsHook.data, 0xa76, OOT_LINK_ADULT_OFFSETS.LUT_DL_HOOKSHOT_HOOK);
   patchPtrHi(fileArmsHook.data, 0xb66, OOT_LINK_ADULT_OFFSETS.LUT_DL_HOOKSHOT_CHAIN);
   patchPtrLo(fileArmsHook.data, 0xb6a, OOT_LINK_ADULT_OFFSETS.LUT_DL_HOOKSHOT_CHAIN);
-  patchPtr16(fileArmsHook.data, 0xba8, 0x0014);
 
   patchPtr(fileEffStick.data, 0x32C, OOT_LINK_ADULT_OFFSETS.LUT_DL_BLADEBREAK);
   patchPtr16(fileEffStick.data, 0x328, 0x0014);
