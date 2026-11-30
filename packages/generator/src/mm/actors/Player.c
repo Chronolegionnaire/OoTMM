@@ -1,4 +1,6 @@
 #include <combo.h>
+#include <combo/enemy.h>
+#include <combo/mm/dark_link.h>
 #include <assets/mm/objects/gameplay_keep.h>
 #include <combo/custom_animations.h>
 #include <combo/custom.h>
@@ -12,6 +14,7 @@
 #include <combo/dpad.h>
 #include <combo/global.h>
 #include <combo/effect.h>
+#include <combo/sfx.h>
 #include "../actors.h"
 #include <combo/mm/boomerang.h>
 #include <combo/mm/adultmask.h>
@@ -72,12 +75,15 @@ static void Player_HandleBurningDekuShield(Player* this, PlayState* play)
 {
     int shouldBurn;
 
+    if (this->transformation != MM_PLAYER_FORM_HUMAN || MmShield_GetEquipped() != MM_SHIELD_DEKU)
+        return;
+
     shouldBurn = 0;
     if (this->isBurning)
         shouldBurn = 1;
-    else if ((this->shieldCylinder.base.acFlags & AC_HIT) && this->shieldCylinder.elem.acHitElem->atDmgInfo.effect == 1)
+    else if ((this->shieldCylinder.base.acFlags & AC_HIT) && this->shieldCylinder.elem.acHitElem && this->shieldCylinder.elem.acHitElem->atDmgInfo.effect == 1)
         shouldBurn = 1;
-    else if ((this->shieldQuad.base.acFlags & AC_HIT) && this->shieldQuad.elem.acHitElem->atDmgInfo.effect == 1)
+    else if ((this->shieldQuad.base.acFlags & AC_HIT) && this->shieldQuad.elem.acHitElem && this->shieldQuad.elem.acHitElem->atDmgInfo.effect == 1)
         shouldBurn = 1;
 
     if (shouldBurn)
@@ -296,7 +302,15 @@ void Player_UpdateWrapper(Player* this, PlayState* play)
         Inventory_UpdateDeitySwordEquip(play);
     }
 
-    Player_Update(this, play);
+    Actor* hand = this->actor.parent;
+    int heldByHand = hand && hand->id == 0xca5 && (this->stateFlags2 & PLAYER_STATE2_MM_80);
+    comboMmDarkLinkUpdatePlayer(this, play);
+    if (heldByHand && this->actor.parent == hand && !(this->stateFlags2 & PLAYER_STATE2_MM_80))
+    {
+        this->actor.parent = NULL;
+        if (this->invincibilityTimer > -30)
+            this->invincibilityTimer = -30;
+    }
     PlayerVoice_UpdateHumanAgeRouting(this);
     if (this->transformation == MM_PLAYER_FORM_HUMAN)
     {
@@ -3202,6 +3216,17 @@ void Player_SetMeleeWeaponInfo(Player* this, PlayerMeleeWeaponAnimation meleeWea
 
     func_80833728(this, 0, dmgInfo->dmgFlags, damage);
     func_80833728(this, 1, dmgInfo->dmgFlags, damage);
+    if (this->actor.id == ACTOR_PLAYER) {
+        s32 spin = meleeWeaponAnim >= PLAYER_MWA_SPIN_ATTACK_1H &&
+                   meleeWeaponAnim <= PLAYER_MWA_BIG_SPIN_2H;
+        u32 sourceFlags = 0;
+
+        if (dmgInfo->dmgFlags & (DMG_SWORD | DMG_SPIN_ATTACK)) {
+            sourceFlags = comboEnemyMeleeFlags(this, dmgInfo->dmgFlags, strong, spin);
+        }
+        comboEnemyAttackRecord(&this->actor, &this->meleeWeaponQuads[0].elem, sourceFlags);
+        comboEnemyAttackRecord(&this->actor, &this->meleeWeaponQuads[1].elem, sourceFlags);
+    }
 }
 
 PATCH_FUNC(0x8083375C, Player_SetMeleeWeaponInfo)
@@ -3288,6 +3313,9 @@ static AttackAnimInfo sHammerAttackAnimInfo[] = {
 
 AttackAnimInfo* Player_GetMeleeAttackAnimInfo(void* a0, Player* player, PlayerMeleeWeaponAnimation meleeWeaponAnim) {
     AttackAnimInfo* sMeleeAttackAnimInfo = OverlayAddr(0x8085cd30);
+    if ((u32)meleeWeaponAnim >= PLAYER_MWA_MAX)
+        meleeWeaponAnim = player->heldItemAction == PLAYER_CUSTOM_IA_HAMMER
+            ? PLAYER_MWA_FORWARD_SLASH_2H : PLAYER_MWA_FORWARD_SLASH_1H;
     AttackAnimInfo* ret = &sMeleeAttackAnimInfo[meleeWeaponAnim];
 
     if (player->heldItemAction == PLAYER_CUSTOM_IA_HAMMER && meleeWeaponAnim < PLAYER_MWA_FLIPSLASH_START) {
@@ -3327,10 +3355,15 @@ static s8 sHammerAttackAnims[] = {
 };
 
 void Player_SpecialMeleeWeaponAnim(Player* this, void* a1, PlayerMeleeWeaponAnimation* animation) {
-    s32 temp_a1 = this->unk_AE3[this->unk_ADE];
-
     if (this->heldItemAction == PLAYER_CUSTOM_IA_HAMMER) {
-        *animation = sHammerAttackAnims[temp_a1];
+        s32 direction = -1;
+        if ((u32)this->unk_ADE < ARRAY_COUNT(this->unk_AE3))
+            direction = this->unk_AE3[this->unk_ADE];
+
+        if ((u32)direction < ARRAY_COUNT(sHammerAttackAnims))
+            *animation = sHammerAttackAnims[direction];
+        else
+            *animation = PLAYER_MWA_FORWARD_SLASH_1H;
         /* no combo and no lunge */
         this->unk_ADD = 0;
         this->stateFlags2 &= ~(1 << 30);

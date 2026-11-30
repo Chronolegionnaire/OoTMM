@@ -1,0 +1,483 @@
+# One [dx, dy, dz] from the authored Skulltula or container position.
+# Shared floor positions give flying enemies 40 units of hover height.
+# habitat: air uses the exact listed position, including a zero offset over gaps.
+oot-gold-00-001: # Deku Tree GS Basement Gate
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-00-002: # Deku Tree GS Basement Vines
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-00-000: # Deku Tree GS Basement Back Room
+  offset: [0, -134, -36]
+oot-gold-00-003: # Deku Tree GS Compass
+  offset: [51, -46, -51]
+oot-gold-01-009: # Dodongo Cavern GS Scarecrow
+  offset: [0, -60, 48]
+oot-gold-01-008: # Dodongo Cavern GS Stairs Vines
+  offset: [0, -152, 60]
+oot-gold-01-00a: # Dodongo Cavern GS Stairs Top
+  offset: [0, -145, 48]
+oot-gold-01-00c: # Dodongo Cavern GS Side Room
+  offset: [59, -63, -59]
+oot-gold-01-00b: # Dodongo Cavern GS Near Boss
+  offset: [68, -52, 68]
+oot-gold-02-010: # Jabu-Jabu GS Bottom Lower
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-02-011: # Jabu-Jabu GS Bottom Upper
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-02-012: # Jabu-Jabu GS Near Boss
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-02-013: # Jabu-Jabu GS Water Switch
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-03-019: # Forest Temple GS Entrance
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-03-01b: # Forest Temple GS Main
+  offset: [-48, -288, 0]
+oot-gold-03-018: # Forest Temple GS Garden East
+  offset: [-55, -121, 23]
+oot-gold-03-01a: # Forest Temple GS Garden West
+  offset: [0, -581, 48]
+oot-gold-03-01c: # Forest Temple GS Antichamber
+  offset: [77, -184, 15]
+oot-gold-04-022: # Fire Temple GS Maze
+  offset: [0, -83, 48]
+  habitat: ground
+oot-gold-04-024: # Fire Temple GS Scarecrow Wall
+  offset: [-48, -167, 0]
+oot-gold-04-023: # Fire Temple GS Scarecrow Top
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-04-021: # Fire Temple GS Hammer Statues
+  offset: [0, -66, 60]
+  habitat: ground
+oot-gold-04-020: # Fire Temple GS Lava Side Room
+  offset: [55, -81, 23]
+  habitat: ground
+oot-gold-05-02a: # Water Temple GS Center
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-05-028: # Water Temple GS Cage
+  offset: [72, -82, 72]
+oot-gold-05-029: # Water Temple GS Large Pit
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-05-02b: # Water Temple GS Waterfalls
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-05-02c: # Water Temple GS River
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-06-034: # Spirit Temple GS Child Fence
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-06-033: # Spirit Temple GS Child Climb
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-06-032: # Spirit Temple GS Statue
+  offset: [44, -47, 18]
+oot-gold-06-030: # Spirit Temple GS Iron Knuckle
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-06-031: # Spirit Temple GS Boulders
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-07-039: # Shadow Temple GS Falling Spikes
+  offset: [-44, -71, -18]
+  habitat: ground
+oot-gold-07-03a: # Shadow Temple GS Triple Skull Pot
+  offset: [48, -175, 0]
+oot-gold-07-038: # Shadow Temple GS Skull Pot
+  offset: [47, -41, 87]
+oot-gold-07-03b: # Shadow Temple GS Invisible Scythe
+  offset: [-114, -112, 0]
+oot-gold-07-03c: # Shadow Temple GS Near Boat
+  offset: [48, -95, 0]
+oot-gold-08-040: # Bottom of the Well GS East Cage
+  offset: [-111, -124, 46]
+oot-gold-08-041: # Bottom of the Well GS Inner East
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-08-042: # Bottom of the Well GS Inner West
+  offset: [80, -126, 120]
+oot-gold-09-049: # Ice Cavern GS Scythe Room
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-09-048: # Ice Cavern GS Block Room
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-09-04a: # Ice Cavern GS HP Room
+  offset: [-18, -214, -44]
+oot-gold-38-093: # Laboratory GS Crate
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-3e-050: # Hyrule Field Grotto Near Gerudo GS
+  offset: [-72, -166, 0]
+oot-gold-3e-071: # Hyrule Castle GS Grotto
+  offset: [59, -123, -59]
+oot-gold-3e-051: # Hyrule Field Grotto Near Kakariko GS
+  offset: [-72, -192, 0]
+oot-gold-4d-073: # Market Pot House GS
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-52-081: # Kakariko GS Bazaar
+  offset: [85, -57, -57]
+oot-gold-52-082: # Kakariko GS Ladder
+  offset: [16, -486, -39]
+oot-gold-52-083: # Kakariko GS Shooting Gallery
+  offset: [89, -110, 37]
+oot-gold-52-084: # Kakariko GS House of Skulltula
+  offset: [0, -40, 60]
+oot-gold-52-085: # Kakariko GS Tree
+  offset: [-105, 0, 44]
+oot-gold-52-086: # Kakariko GS Roof
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-53-080: # Graveyard GS Soil
+  offset: [0, 0, 84]
+oot-gold-53-087: # Graveyard GS Wall
+  offset: [68, -195, -68]
+oot-gold-54-089: # Zora River GS Tree
+  offset: [0, 0, 84]
+oot-gold-54-08c: # Zora River GS Near Grotto
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-54-088: # Zora River GS Ladder
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-54-08b: # Zora River GS Near Bridge
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-55-061: # Kokiri Forest GS Night Child
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-55-060: # Kokiri Forest GS Soil
+  offset: [0, 0, 84]
+oot-gold-55-062: # Kokiri Forest GS Night Adult
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-56-06b: # Sacred Meadow GS Night Adult
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-57-090: # Lake Hylia GS Soil
+  offset: [84, 0, 0]
+oot-gold-57-091: # Lake Hylia GS Island
+  offset: [-42, -44, 42]
+oot-gold-57-092: # Lake Hylia GS Lab Wall
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-57-094: # Lake Hylia GS Big Tree
+  offset: [-92, -544, 28]
+oot-gold-58-08e: # Zora Domain GS Waterfall
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-59-08f: # Zora Fountain GS Tree
+  offset: [-18, 3, 72]
+oot-gold-59-08a: # Zora Fountain GS Wall
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-59-08d: # Zora Fountain GS Upper
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-5a-099: # Gerudo Valley GS Wall
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-5a-098: # Gerudo Valley GS Soil
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-5a-09a: # Gerudo Valley GS Pillar
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-5a-09b: # Gerudo Valley GS Tent
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-5b-068: # Lost Woods GS Soil Bridge
+  offset: [84, 0, 0]
+oot-gold-5b-069: # Lost Woods GS Soil Theater
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-5b-06a: # Lost Woods GS Bean Ride
+  offset: [-21, 0, 21]
+oot-gold-5c-0a8: # Desert Colossus GS Soil
+  offset: [59, 0, 59]
+oot-gold-5c-0ab: # Desert Colossus GS Tree
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-5c-0aa: # Desert Colossus GS Plateau
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-5d-0a1: # Gerudo Fortress GS Wall
+  offset: [-48, -165, 0]
+oot-gold-5d-0a0: # Gerudo Fortress GS Target
+  offset: [-6, -293, 48]
+oot-gold-5e-0a9: # Haunted Wasteland GS
+  offset: [0, -107, 60]
+oot-gold-5f-072: # Hyrule Castle GS Tree
+  offset: [82, 8, -16]
+oot-gold-60-07a: # Death Mountain Trail GS Entrance
+  offset: [-54, -133, -6]
+oot-gold-60-079: # Death Mountain Trail GS Soil
+  offset: [-32, 0, -78]
+  habitat: ground
+oot-gold-60-07b: # Death Mountain Trail GS Above Dodongo
+  offset: [-100, -46, -20]
+oot-gold-60-07c: # Death Mountain Trail GS Before Climb
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-61-078: # Death Mountain Crater GS Soil
+  offset: [32, 0, 78]
+oot-gold-61-07f: # Death Mountain Crater GS Crate
+  offset: [0, 0, 24]
+oot-gold-62-07e: # Goron City GS Maze
+  offset: [-26, 0, 129]
+oot-gold-62-07d: # Goron City GS Platform
+  offset: [5, -502, -48]
+oot-gold-63-05b: # Lon Lon Ranch GS Tree
+  offset: [0, 0, 84]
+oot-gold-63-058: # Lon Lon Ranch GS Back Wall
+  offset: [67, -180, -28]
+oot-gold-63-059: # Lon Lon Ranch GS Rain Shed
+  offset: [0, -48, 204]
+oot-gold-63-05a: # Lon Lon Ranch GS House
+  offset: [-48, -286, 0]
+oot-gold-64-070: # Ganon Castle Exterior GS
+  offset: [0, 0, 0]
+  habitat: air
+mm-gold-27-01e: # Swamp Skulltula Main Room Jar
+  offset: [-78, 0, -32]
+mm-gold-27-000: # Swamp Skulltula Main Room Near Ceiling
+  offset: [214, -131, 54]
+mm-gold-27-008: # Swamp Skulltula Main Room Water
+  offset: [46, 20, 111]
+mm-gold-27-009: # Swamp Skulltula Main Room Lower Left Soft Soil
+  offset: [59, -112, 59]
+mm-gold-27-00b: # Swamp Skulltula Main Room Upper Soft Soil
+  offset: [0, -57, -102]
+mm-gold-27-00f: # Swamp Skulltula Main Room Pillar
+  offset: [23, -38, -55]
+mm-gold-27-00c: # Swamp Skulltula Main Room Lower Right Soft Soil
+  offset: [-59, -109, -59]
+mm-gold-27-013: # Swamp Skulltula Main Room Upper Pillar
+  offset: [-23, -30, -55]
+mm-gold-27-012: # Swamp Skulltula Gold Room Hive
+  offset: [238, -252, -46]
+mm-gold-27-001: # Swamp Skulltula Gold Room Near Ceiling
+  offset: [-100, -354, 67]
+mm-gold-27-004: # Swamp Skulltula Gold Room Pillar
+  offset: [-23, -310, -55]
+mm-gold-27-019: # Swamp Skulltula Gold Room Wall
+  offset: [51, -108, 51]
+mm-gold-27-00a: # Swamp Skulltula Monument Room Crate 1
+  offset: [33, 0, -14]
+mm-gold-27-01b: # Swamp Skulltula Monument Room Crate 2
+  offset: [0, 0, 48]
+mm-gold-27-002: # Swamp Skulltula Monument Room Torch
+  offset: [-72, -40, 72]
+mm-gold-27-00d: # Swamp Skulltula Monument Room Lower Wall
+  offset: [51, -214, 51]
+mm-gold-27-00e: # Swamp Skulltula Monument Room On Monument
+  offset: [-158, 26, -6]
+mm-gold-27-005: # Swamp Skulltula Pot Room Jar
+  offset: [18, 0, -44]
+mm-gold-27-017: # Swamp Skulltula Pot Room Hive 1
+  offset: [0, -592, 6]
+mm-gold-27-01c: # Swamp Skulltula Pot Room Hive 2
+  offset: [0, -592, -24]
+mm-gold-27-010: # Swamp Skulltula Pot Room Pot 1
+  offset: [-99, -91, 2]
+mm-gold-27-011: # Swamp Skulltula Pot Room Pot 2
+  offset: [-100, -91, -154]
+mm-gold-27-014: # Swamp Skulltula Pot Room Behind Vines
+  offset: [-93, 136, 62]
+mm-gold-27-016: # Swamp Skulltula Pot Room Wall
+  offset: [0, -402, 48]
+mm-gold-27-01a: # Swamp Skulltula Tree Room Hive
+  offset: [-25, -350, 25]
+mm-gold-27-006: # Swamp Skulltula Tree Room Grass 1
+  offset: [-90, 0, -104]
+mm-gold-27-007: # Swamp Skulltula Tree Room Grass 2
+  offset: [-30, 0, 250]
+mm-gold-27-015: # Swamp Skulltula Tree Room Tree 1
+  offset: [96, -284, 0]
+mm-gold-27-018: # Swamp Skulltula Tree Room Tree 2
+  offset: [32, -287, -78]
+mm-gold-27-01d: # Swamp Skulltula Tree Room Tree 3
+  offset: [-57, -287, -85]
+mm-gold-28-00c: # Ocean Skulltula Entrance Right Wall
+  offset: [66, -145, -494]
+mm-gold-28-00d: # Ocean Skulltula Entrance Left Wall
+  offset: [-19, 90, 343]
+mm-gold-28-00f: # Ocean Skulltula Entrance Web
+  offset: [14, -390, -6]
+mm-gold-28-00b: # Ocean Skulltula 2nd Room Jar
+  offset: [-49, -108, 135]
+mm-gold-28-005: # Ocean Skulltula 2nd Room Ceiling Edge
+  offset: [-31, 80, -154]
+mm-gold-28-006: # Ocean Skulltula 2nd Room Ceiling Plank
+  offset: [90, -240, 60]
+mm-gold-28-00e: # Ocean Skulltula 2nd Room Webbed Hole
+  offset: [3, -22, 353]
+mm-gold-28-017: # Ocean Skulltula 2nd Room Webbed Pot
+  offset: [-123, -56, 41]
+mm-gold-28-018: # Ocean Skulltula 2nd Room Upper Pot
+  offset: [-24, -56, 78]
+mm-gold-28-01b: # Ocean Skulltula 2nd Room Lower Pot
+  offset: [-81, -70, 1]
+mm-gold-28-01d: # Ocean Skulltula 2nd Room Behind Skull 1
+  offset: [249, -54, -3]
+mm-gold-28-01e: # Ocean Skulltula 2nd Room Behind Skull 2
+  offset: [4, 158, -37]
+mm-gold-28-014: # Ocean Skulltula Library Behind Picture
+  offset: [43, -110, 153]
+mm-gold-28-002: # Ocean Skulltula Library Hole Behind Picture
+  offset: [67, -96, -443]
+mm-gold-28-003: # Ocean Skulltula Library Hole Behind Cabinet
+  offset: [265, -30, 177]
+mm-gold-28-004: # Ocean Skulltula Library On Corner Bookshelf
+  offset: [-24, -120, -204]
+mm-gold-28-008: # Ocean Skulltula Library Ceiling Edge
+  offset: [-5, -220, 113]
+mm-gold-28-015: # Ocean Skulltula Library Behind Bookcase 1
+  offset: [281, -28, 5]
+mm-gold-28-01c: # Ocean Skulltula Library Behind Bookcase 2
+  offset: [186, -38, -4]
+mm-gold-28-013: # Ocean Skulltula Colored Skulls Behind Picture
+  offset: [53, -60, 127]
+mm-gold-28-007: # Ocean Skulltula Colored Skulls Ceiling Edge
+  offset: [110, -190, -111]
+mm-gold-28-010: # Ocean Skulltula Colored Skulls Chandelier 1
+  offset: [-111, -220, -67]
+mm-gold-28-011: # Ocean Skulltula Colored Skulls Chandelier 2
+  offset: [133, -220, 4]
+mm-gold-28-012: # Ocean Skulltula Colored Skulls Chandelier 3
+  offset: [-130, -220, 2]
+mm-gold-28-019: # Ocean Skulltula Colored Skulls Pot
+  offset: [-55, 0, 168]
+mm-gold-28-01a: # Ocean Skulltula Storage Room Jar
+  offset: [149, -205, -96]
+mm-gold-28-016: # Ocean Skulltula Storage Room Crate
+  offset: [-98, 0, 98]
+mm-gold-28-001: # Ocean Skulltula Storage Room Behind Boat
+  offset: [115, -112, -6]
+mm-gold-28-009: # Ocean Skulltula Storage Room Ceiling Web
+  offset: [89, -185, -8]
+mm-gold-28-00a: # Ocean Skulltula Storage Room Behind Crate
+  offset: [6, -93, -166]
+oot-gold-00-0b1: # MQ Deku Tree GS Lobby Crate
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-00-0b3: # MQ Deku Tree GS Compass Room
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-00-0b2: # MQ Deku Tree GS Song of Time Blocks
+  offset: [-34, -480, -83]
+oot-gold-00-0b0: # MQ Deku Tree GS Back Room
+  offset: [110, -134, 73]
+oot-gold-01-0ba: # MQ Dodongo Cavern GS Upper Lizalfos
+  offset: [0, 0, 0]
+oot-gold-01-0bc: # MQ Dodongo Cavern GS Larve Room
+  offset: [-32, 0, -78]
+oot-gold-01-0b8: # MQ Dodongo Cavern GS Near Boss
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-01-0b9: # MQ Dodongo Cavern GS Poe Room Side
+  offset: [51, -340, 51]
+oot-gold-01-0bb: # MQ Dodongo Cavern GS Time Blocks
+  offset: [-55, 0, -277]
+oot-gold-02-0c1: # MQ Jabu-Jabu GS Pre-Boss
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-02-0c2: # MQ Jabu-Jabu GS Back
+  offset: [-40, -281, -60]
+  habitat: ground
+oot-gold-02-0c3: # MQ Jabu-Jabu GS Basement Side Room
+  offset: [0, -72, -108]
+  habitat: ground
+oot-gold-02-0c0: # MQ Jabu-Jabu GS SoT Block
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-03-0c9: # MQ Forest Temple GS Entryway
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-03-0c8: # MQ Forest Temple GS East Garden
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-03-0ca: # MQ Forest Temple GS West Garden
+  offset: [0, 0, 0]
+oot-gold-03-0cb: # MQ Forest Temple GS Well
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-03-0cc: # MQ Forest Temple GS Climb Room
+  offset: [-22, 0, -9]
+oot-gold-04-0d2: # MQ Fire Temple GS Burning Block
+  offset: [0, 0, 84]
+oot-gold-04-0d1: # MQ Fire Temple GS Topmost
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-04-0d3: # MQ Fire Temple GS Fire Walls Middle
+  offset: [-147, -44, 29]
+  habitat: ground
+oot-gold-04-0d0: # MQ Fire Temple GS 1f Lava Room
+  offset: [-33, -52, -14]
+  habitat: ground
+oot-gold-04-0d4: # MQ Fire Temple GS Fire Walls Side Room
+  offset: [-42, -70, 42]
+  habitat: ground
+oot-gold-05-0dc: # MQ Water Temple GS Three Torch
+  offset: [0, -200, 0]
+oot-gold-05-0da: # MQ Water Temple GS High Water Changer
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-05-0db: # MQ Water Temple GS Side Loop
+  offset: [32, 0, 78]
+oot-gold-05-0d8: # MQ Water Temple GS Lizalfos Hallway
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-05-0d9: # MQ Water Temple GS River
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-06-0e0: # MQ Spirit Temple GS Sun Block Room
+  offset: [-26, -279, -129]
+oot-gold-06-0e3: # MQ Spirit Temple GS Symphony Room
+  offset: [-51, -130, -51]
+oot-gold-06-0e1: # MQ Spirit Temple GS Leever Room
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-06-0e2: # MQ Spirit Temple GS Top Floor Left Wall
+  offset: [89, -104, 89]
+oot-gold-06-0e4: # MQ Spirit Temple GS Top Floor Back Wall
+  offset: [70, -75, 105]
+oot-gold-07-0ea: # MQ Shadow Temple GS Pre-Boss
+  offset: [7, 38, -35]
+  habitat: ground
+oot-gold-07-0e9: # MQ Shadow Temple GS Spike Curtain
+  offset: [-44, -71, -18]
+  habitat: ground
+oot-gold-07-0e8: # MQ Shadow Temple GS Wind Hint
+  offset: [-155, -176, 103]
+oot-gold-07-0eb: # MQ Shadow Temple GS After Wind Bomb
+  offset: [78, 0, 32]
+oot-gold-07-0ec: # MQ Shadow Temple GS After Boat
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-08-0f0: # MQ Bottom of the Well GS Basement
+  offset: [-11, 0, -5]
+oot-gold-08-0f2: # MQ Bottom of the Well GS Coffin Room
+  offset: [28, 0, 67]
+  habitat: ground
+oot-gold-08-0f1: # MQ Bottom of the Well GS West Middle Room
+  offset: [68, 0, 68]
+  habitat: ground
+oot-gold-09-0f8: # MQ Ice Cavern GS Scarecrow
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-09-0fa: # MQ Ice Cavern GS Clear Blocks
+  offset: [0, 0, 0]
+  habitat: air
+oot-gold-09-0f9: # MQ Ice Cavern GS Compass Room
+  offset: [0, 0, 0]
+  habitat: air
