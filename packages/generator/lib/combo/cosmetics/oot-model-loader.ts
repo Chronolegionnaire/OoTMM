@@ -28,6 +28,7 @@ export type ModelCompactionInfo = {
 export type PreparedOotModel = {
   data: Uint8Array;
   dfAddr: number;
+  hasFirstPersonRightHand?: boolean;
   compaction?: ModelCompactionInfo;
 };
 
@@ -842,6 +843,16 @@ function buildOotCompactionAttempt(
     pieceTargets.set(name, { entry, target });
   }
 
+  const combinedStart = age === 'adult' ? OOT_LINK_ADULT_OFFSETS.LUT_DL_SWORD_SHEATHED : OOT_LINK_CHILD_OFFSETS.DL_SWORD_SHEATHED;
+  const pieceEntries = new Set(Object.values(pieces).map(([address]) => unwrap(source, address - BASE_OFFSET)));
+  for (let entry = combinedStart - BASE_OFFSET; entry < hierarchy - BASE_OFFSET; entry += 8) {
+    if (source[entry] !== 0xde || pieceEntries.has(entry)) continue;
+    const target = bufReadU32BE(source, entry + 4);
+    if ((target >>> 24) === 0x06 && (target & 0xffffff) >= LUT_END) {
+      graph.addDisplayListRoot(BASE_OFFSET + entry);
+    }
+  }
+
   const packed = graph.build(LUT_END);
   const skeletonStart = LUT_END + packed.data.length;
   const tableStart = align16(skeletonStart + skeleton.count * 0x10);
@@ -939,19 +950,10 @@ export function compactOotPlayerModel(
   preserveEquipmentPieces: Iterable<string> = [],
 ): PreparedOotModel {
   const preserve = new Set(preserveEquipmentPieces);
+  if (prepared.hasFirstPersonRightHand) preserve.add('FPS.Hand.R');
   const vanillaEquipment = ootVanillaEquipmentPieces(age)
     .filter((name) => !preserve.has(name));
 
-  /*
-   * OoT's old pressure ladder progressively downsampled or CI4-quantized
-   * whatever body texture was still unprotected. That made large models look
-   * correct in one area only for the distortion to move to another limb.
-   *
-   * Keep the graph compaction itself (dedupe, reachability packing, vanilla
-   * equipment fallback), but stop after the lossless attempt. If it is larger
-   * than the vanilla object envelope the caller already relocates the object,
-   * and the retired original object is not packed again.
-   */
   return buildOotCompactionAttempt(
     prepared,
     vanilla,
@@ -1104,6 +1106,7 @@ export function prepareOotModel(model: Uint8Array, vanilla: Uint8Array, age: Oot
   const postConstants = age === 'adult' ? ADULT_POST_CONSTANTS : CHILD_POST_CONSTANTS;
   const skips = age === 'adult' ? ADULT_SKIPS : CHILD_SKIPS;
   const skeleton = age === 'adult' ? ADULT_SKELETON : CHILD_SKELETON;
+  const useModelHand = age === 'adult' && !crossGame;
   let data: Uint8Array = new Uint8Array(model);
   const processed = asciiEquals(data, LUT_START, 'MODLOADER64');
 
@@ -1147,7 +1150,7 @@ export function prepareOotModel(model: Uint8Array, vanilla: Uint8Array, age: Oot
 
     for (const item of Object.keys(pieces)) {
 
-      if (!isCrossGamePlayerPiece(item)) {
+      if (!isCrossGamePlayerPiece(item) && !(useModelHand && item === 'FPS.Hand.R')) {
         missing.push(item);
         continue;
       }
@@ -1238,12 +1241,19 @@ export function prepareOotModel(model: Uint8Array, vanilla: Uint8Array, age: Oot
 
   patchBadPlayerRenderModes(data);
 
+  const handSlot = OOT_LINK_ADULT_OFFSETS.LUT_DL_FPS_RHAND - BASE_OFFSET;
+  const handTarget = bufReadU32BE(data, handSlot + 4);
+  const handOffset = handTarget - BASE_OFFSET;
+  const hasFirstPersonRightHand = useModelHand && data[handSlot] === 0xde &&
+    handOffset >= LUT_END && handOffset + 8 <= data.length && data[handOffset] !== 0xdf;
+
   const dfAddr = findEmptyListOffset(data);
 
   if (data.length > size) {
     return {
       data,
       dfAddr,
+      hasFirstPersonRightHand,
     };
   }
 
@@ -1254,5 +1264,6 @@ export function prepareOotModel(model: Uint8Array, vanilla: Uint8Array, age: Oot
   return {
     data: output,
     dfAddr,
+    hasFirstPersonRightHand,
   };
 }
