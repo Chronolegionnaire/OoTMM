@@ -187,7 +187,6 @@ void EnSlime_Update(Actor* thisx, PlayState* play);
 void EnSlime_Draw(Actor* thisx, PlayState* play);
 
 void EnSlime_SetupInitializeIdle(EnSlime* this);
-void EnSlime_InitializeIdle(EnSlime* this, PlayState* play);
 void EnSlime_SetupIdle(EnSlime* this);
 void EnSlime_Idle(EnSlime* this, PlayState* play);
 void EnSlime_SetupMoveInDirection(EnSlime* this);
@@ -375,14 +374,7 @@ void EnSlime_SetupInitializeIdle(EnSlime* this) {
     this->actor.scale.x = 0.008f;
     this->actor.scale.z = 0.008f;
     this->actor.scale.y = 0.011f;
-    this->actionFunc = EnSlime_InitializeIdle;
-}
-
-void EnSlime_InitializeIdle(EnSlime* this, PlayState* play) {
-    if (this->actor.bgCheckFlags & BGCHECKFLAG_GROUND) {
-        this->actor.flags &= ~ACTOR_FLAG_UPDATE_CULLING_DISABLED;
-        EnSlime_SetupIdle(this);
-    }
+    EnSlime_SetupIdle(this);
 }
 
 void EnSlime_SetupIdle(EnSlime* this) {
