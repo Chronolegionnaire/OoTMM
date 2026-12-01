@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { readOcarinaNote, type OcarinaInstrument } from './ocarina-instrument';
 
 import { bufReadU32BE } from '../util/buffer';
 
@@ -13,6 +14,7 @@ export type PlayerVoiceClip = {
 export type PlayerVoiceSet = Map<number, PlayerVoiceClip[]>;
 
 export type PlayerVoicePair = {
+    ocarina?: OcarinaInstrument;
     adult: PlayerVoiceSet | null;
     child: PlayerVoiceSet | null;
 };
@@ -366,11 +368,27 @@ async function readZip(data: Uint8Array) {
         ? objectValue(rootObject.sfx)
         : null;
 
-    if (!sfx) {
+    const banks = objectValue(rootObject?.direct_bank_inst);
+    const bank = objectValue(banks?.['00']);
+    const instrument = objectValue(bank?.['34']);
+    if (instrument) {
+        const { normalRangeLow: low, normalRangeHigh: high } = instrument;
+        if (typeof low !== 'number' || typeof high !== 'number' || !Number.isInteger(low) || !Number.isInteger(high) ||
+            low < 0 || high > 127 || low > high) throw new Error('Invalid ocarina note ranges');
+        const notes = [];
+        for (const region of ['low', 'normal', 'high']) {
+            const file = instrument[region + 'Note'], tuning = instrument[region + 'Tuning'];
+            const entry = typeof file === 'string' && resolveEntry(file);
+            if (!entry || typeof tuning !== 'number') throw new Error(`Invalid ${region} ocarina sample`);
+            notes.push(readOcarinaNote(await entry.async('uint8array'), tuning, entry.name));
+        }
+        pair.ocarina = { low, high, notes };
+    }
+    if (!sfx && !pair.ocarina) {
         throw new Error('voice_map.json does not contain an sfx map');
     }
 
-    for (const [rawSfxId, rawFiles] of Object.entries(sfx)) {
+    for (const [rawSfxId, rawFiles] of Object.entries(sfx ?? {})) {
         const sfxId = parseSfxId(rawSfxId);
 
         if (sfxId === null || !classifySfxId(sfxId)) {
@@ -412,7 +430,7 @@ export async function readPlayerVoiceArchive(
         ? await readPak(data)
         : await readZip(data);
 
-    if (!hasClips(pair.adult) && !hasClips(pair.child)) {
+    if (!hasClips(pair.adult) && !hasClips(pair.child) && !pair.ocarina) {
         throw new Error('Voice archive contains no Link voice events');
     }
 
@@ -441,7 +459,7 @@ export async function resolvePlayerVoiceInput(
         }
 
         return {
-            adult: null,
+            ...pair, adult: null,
             child: pair.adult,
         };
     }
@@ -452,11 +470,12 @@ export async function resolvePlayerVoiceInput(
         }
 
         return {
-            adult: pair.child,
+            ...pair, adult: pair.child,
             child: null,
         };
     }
 
+    if (pair.ocarina) return pair;
     throw new Error('Unable to determine voice archive age');
 }
 
@@ -465,6 +484,7 @@ export function mergePlayerVoiceInputs(
     adultSlot: PlayerVoicePair,
 ): PlayerVoicePair {
     return {
+        ocarina: childSlot.ocarina ?? adultSlot.ocarina,
         child: childSlot.child ?? adultSlot.child,
         adult: adultSlot.adult ?? childSlot.adult,
     };

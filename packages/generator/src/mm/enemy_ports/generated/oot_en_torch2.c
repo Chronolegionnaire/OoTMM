@@ -7,26 +7,18 @@
 #include <combo/magic.h>
 #include <combo/mm/actor_arms_hook.h>
 #include <combo/mm/dark_link.h>
+#include <combo/dark_link.h>
 #include <combo/sfx.h>
 #include <combo/custom.h>
 #include <combo/enemy_native.h>
 
-extern void FOREIGN_ENEMY_API_SFX_GENERAL(u16 sfxId, Vec3f* pos, u8 token, f32* frequency, f32* volume, s8* reverb);
-
 static f32 sDarkLinkSfxFrequency = 0.7950898f;
 static s8 sDarkLinkSfxReverb = 35;
-static PlayerAgeProperties sDarkLinkAdultProperties;
-static u8 sDarkLinkAdultPropertiesLoaded;
 
 #define DARK_LINK_COMBAT_IDLE ((PlayerAnimationHeader*)0x0400d468)
 #define DARK_LINK_PERCH_JUMP  ((PlayerAnimationHeader*)0x0400dcd8)
 #define DARK_LINK_PERCH_SLASH ((PlayerAnimationHeader*)0x0400d868)
 #define DARK_LINK_PERCH_SLASH_END ((PlayerAnimationHeader*)0x0400d870)
-
-static void DarkLink_PlayOotVoice(Actor* actor, u16 sfxId) {
-    FOREIGN_ENEMY_API_SFX_GENERAL(sfxId, &actor->projectedPos, 4, &sDarkLinkSfxFrequency, &gSfxDefaultFreqAndVolScale,
-                                  &sDarkLinkSfxReverb);
-}
 
 typedef struct {
     Player player;
@@ -148,12 +140,8 @@ static void DarkLink_Init(Actor* actor, PlayState* play) {
     Player* fighter = &enemy->player;
     fighter->transformation = MM_PLAYER_FORM_HUMAN;
 
-    if (!sDarkLinkAdultPropertiesLoaded) {
-        LoadFile(&sDarkLinkAdultProperties, CUSTOM_MM_ADULT_HUMAN_AGE_PROPERTIES_VROM,
-                 sizeof(sDarkLinkAdultProperties));
-        sDarkLinkAdultPropertiesLoaded = 1;
-    }
-    fighter->ageProperties = &sDarkLinkAdultProperties;
+    /* The player overlay updates its human entry whenever the age changes. */
+    fighter->ageProperties = &((PlayerAgeProperties*)OverlayAddr(0x8085ba38))[MM_PLAYER_FORM_HUMAN];
     fighter->csId = CS_ID_NONE;
     fighter->currentShield = 1;
     fighter->itemAction = fighter->heldItemAction = PLAYER_IA_SWORD_KOKIRI;
@@ -419,7 +407,7 @@ static void DarkLink_SwordStandPose(Player* fighter, PlayState* play) {
         fighter->meleeWeaponState = 0;
         ((void (*)(Player*, s32))OverlayAddr(0x8083375c))(fighter, PLAYER_MWA_FORWARD_SLASH_1H);
         PlayerAnimation_PlayOnce(play, &fighter->skelAnime, DARK_LINK_PERCH_SLASH);
-        DarkLink_PlayOotVoice(&fighter->actor, 0x6800);
+        comboMmDarkLinkVoice(&fighter->actor, 0x6800);
         return;
     }
     int finished = PlayerAnimation_Update(play, &fighter->skelAnime);
@@ -556,14 +544,14 @@ static void DarkLink_Update(Actor* actor, PlayState* play) {
                 enemy->falling = 1;
                 Enemy_StartFinishingBlow(play, actor);
                 comboEnemyRandomDrop(play, actor, &actor->world.pos, 0xc0);
-                DarkLink_PlayOotVoice(actor, 0x681d);
+                comboMmDarkLinkVoice(actor, 0x681d);
                 PlayerAnimation_PlayOnce(play, &fighter->skelAnime, (PlayerAnimationHeader*)0x0400dc78);
             } else {
                 actor->flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
                 Actor_SetColorFilter(actor, COLORFILTER_COLORFLAG_RED, 255, COLORFILTER_BUFFLAG_XLU, 12);
                 enemySetOotDropFlag(actor, &enemy->body.elem, true);
                 enemy->recovery = 64;
-                DarkLink_PlayOotVoice(actor, 0x6805);
+                comboMmDarkLinkVoice(actor, 0x6805);
                 PlayerAnimation_PlayOnce(play, &fighter->skelAnime, (PlayerAnimationHeader*)0x0400dbb8);
             }
             return;
@@ -700,7 +688,7 @@ static void DarkLink_Update(Actor* actor, PlayState* play) {
                    fabsf(actor->world.pos.z - perchTarget.z) <= 5.f) {
             enemy->perchSwung = DarkLink_Swing(enemy, play, player, &heading, &magnitude) ? 1 : 3;
         } else if (enemy->swordPerch == 19) {
-            DarkLink_PlayOotVoice(actor, 0x6814);
+            comboMmDarkLinkVoice(actor, 0x6814);
         }
     } else if (!fighter->meleeWeaponState && player->actor.world.pos.y > actor->world.pos.y + 25.f &&
                (player->actor.bgCheckFlags & BGCHECKFLAG_GROUND) && distance <= 300.f) {
@@ -1046,7 +1034,7 @@ static void DarkLink_Draw(Actor* actor, PlayState* play) {
     gDPSetEnvColor(POLY_XLU_DISP++, 255, 0, 0, MIN(enemy->alpha, 160));
     gSPSegment(POLY_XLU_DISP++, 0x0C, translucent);
     ((void (*)(Actor*, PlayState*, s32))0x800b8118)(actor, play, 0);
-    POLY_XLU_DISP = SkelAnime_DrawFlex(play, skel->skeleton, skel->jointTable, skel->dListCount, adjustPlayerPose,
+    POLY_XLU_DISP = DarkLink_DrawModel(play, skel->skeleton, skel->jointTable, skel->dListCount, adjustPlayerPose,
                                        DarkLink_PostLimbDraw, actor, POLY_XLU_DISP);
     CLOSE_DISPS();
 }

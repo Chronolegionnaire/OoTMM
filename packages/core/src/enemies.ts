@@ -4022,7 +4022,8 @@ export function enemyShuffleTargets(game: Game, crossGame: boolean): EnemyDefini
 }
 
 export function defaultEnemyShuffleWeight(miniboss: boolean, name = ''): number {
-  return name.startsWith('Invisible ') ? 0.5 : miniboss ? 0.35 : 1;
+  if (name === 'Arwing' || name.startsWith('Invisible ')) return 0.5;
+  return miniboss ? 0.35 : 1;
 }
 
 function enemyWeightFamily(target: EnemyShuffleIdentity): string {

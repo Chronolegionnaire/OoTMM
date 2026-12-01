@@ -1,5 +1,5 @@
 import { bufReadU16BE, bufReadU32BE, bufWriteU16BE, bufWriteU32BE } from '../util/buffer';
-import { OOT_LINK_ADULT_OFFSETS, OOT_LINK_CHILD_OFFSETS } from './player-model';
+import { ootPartMaterial, firstPersonArmParts, OOT_LINK_ADULT_OFFSETS, OOT_LINK_CHILD_OFFSETS } from './player-model';
 import { PlayerModelGraphCompactor } from './player-model';
 import { crossGamePieceDefaultLimb, isCrossGamePlayerPiece } from './player-model';
 import { readPlayerSkeletonMatrixSlotLimbs, retargetPlayerModelBindPose, type RetargetExtraList } from './player-model';
@@ -28,7 +28,7 @@ export type ModelCompactionInfo = {
 export type PreparedOotModel = {
   data: Uint8Array;
   dfAddr: number;
-  hasFirstPersonRightHand?: boolean;
+  hasCombinedFirstPersonArm?: boolean;
   compaction?: ModelCompactionInfo;
 };
 
@@ -921,6 +921,7 @@ function buildOotCompactionAttempt(
   const dfAddr = findEmptyListOffset(output);
   return {
     model: {
+      ...prepared,
       data: output,
       dfAddr,
       compaction: {
@@ -950,7 +951,10 @@ export function compactOotPlayerModel(
   preserveEquipmentPieces: Iterable<string> = [],
 ): PreparedOotModel {
   const preserve = new Set(preserveEquipmentPieces);
-  if (prepared.hasFirstPersonRightHand) preserve.add('FPS.Hand.R');
+  if (prepared.hasCombinedFirstPersonArm) preserve.add('FPS.Forearm.R');
+  if (age === 'adult') {
+    for (const part of ['FPS.Hand.R', 'FPS.Hand.L', 'FPS.Forearm.R', 'FPS.Forearm.L']) preserve.add(part);
+  }
   const vanillaEquipment = ootVanillaEquipmentPieces(age)
     .filter((name) => !preserve.has(name));
 
@@ -1106,9 +1110,11 @@ export function prepareOotModel(model: Uint8Array, vanilla: Uint8Array, age: Oot
   const postConstants = age === 'adult' ? ADULT_POST_CONSTANTS : CHILD_POST_CONSTANTS;
   const skips = age === 'adult' ? ADULT_SKIPS : CHILD_SKIPS;
   const skeleton = age === 'adult' ? ADULT_SKELETON : CHILD_SKELETON;
-  const useModelHand = age === 'adult' && !crossGame;
   let data: Uint8Array = new Uint8Array(model);
   const processed = asciiEquals(data, LUT_START, 'MODLOADER64');
+  const manifest = processed ? 0 : scan(data, '!PlayAsManifest0');
+  const fps = firstPersonArmParts(data, crossGame ? 'mm' : 'oot', age, processed,
+    name => manifest > 0 ? scan(data, name, manifest) : undefined);
 
   if (vanilla.length < size) {
     throw new Error(`Vanilla model for ${age} Link is too small`);
@@ -1150,7 +1156,7 @@ export function prepareOotModel(model: Uint8Array, vanilla: Uint8Array, age: Oot
 
     for (const item of Object.keys(pieces)) {
 
-      if (!isCrossGamePlayerPiece(item) && !(useModelHand && item === 'FPS.Hand.R')) {
+      if (!isCrossGamePlayerPiece(item)) {
         missing.push(item);
         continue;
       }
@@ -1241,11 +1247,35 @@ export function prepareOotModel(model: Uint8Array, vanilla: Uint8Array, age: Oot
 
   patchBadPlayerRenderModes(data);
 
-  const handSlot = OOT_LINK_ADULT_OFFSETS.LUT_DL_FPS_RHAND - BASE_OFFSET;
-  const handTarget = bufReadU32BE(data, handSlot + 4);
-  const handOffset = handTarget - BASE_OFFSET;
-  const hasFirstPersonRightHand = useModelHand && data[handSlot] === 0xde &&
-    handOffset >= LUT_END && handOffset + 8 <= data.length && data[handOffset] !== 0xdf;
+  function independentPart(address: number) {
+    const setup = ootPartMaterial(data, address);
+    if (!setup.length) return address;
+    const words = [...setup, 0xde010000, address];
+    const start = align16(data.length);
+    const expanded = new Uint8Array(start + words.length * 4);
+    expanded.set(data);
+    words.forEach((word, i) => bufWriteU32BE(expanded, start + i * 4, word));
+    data = expanded;
+    return BASE_OFFSET + start;
+  }
+  const hasCombinedFirstPersonArm = !!fps.combined;
+  if (age === 'child' && hasCombinedFirstPersonArm) {
+    const address = independentPart(fps.combined);
+    bufWriteU32BE(data, (OOT_LINK_CHILD_OFFSETS.LUT_DL_FPS_RIGHT_ARM & 0xffffff) + 4, address);
+  } else if (age === 'adult') {
+    const d = OOT_LINK_ADULT_OFFSETS;
+    const body = (lut: number) => bufReadU32BE(data, unwrap(data, lut & 0xffffff) + 4);
+    for (const [lut, target] of [
+      [d.LUT_DL_FPS_RFOREARM, fps.forearm || body(d.LUT_DL_RFOREARM)],
+      [d.LUT_DL_FPS_RHAND, fps.combined || fps.hand || body(d.LUT_DL_RFIST)],
+      [d.LUT_DL_FPS_LFOREARM, fps.leftForearm || body(d.LUT_DL_LFOREARM)],
+      [d.LUT_DL_FPS_LHAND, fps.leftHand || body(d.LUT_DL_LHAND)],
+    ]) {
+      bufWriteU32BE(data, lut & 0xffffff, 0xde010000);
+      const address = independentPart(target);
+      bufWriteU32BE(data, (lut & 0xffffff) + 4, address);
+    }
+  }
 
   const dfAddr = findEmptyListOffset(data);
 
@@ -1253,7 +1283,7 @@ export function prepareOotModel(model: Uint8Array, vanilla: Uint8Array, age: Oot
     return {
       data,
       dfAddr,
-      hasFirstPersonRightHand,
+      hasCombinedFirstPersonArm,
     };
   }
 
@@ -1264,6 +1294,6 @@ export function prepareOotModel(model: Uint8Array, vanilla: Uint8Array, age: Oot
   return {
     data: output,
     dfAddr,
-    hasFirstPersonRightHand,
+    hasCombinedFirstPersonArm,
   };
 }

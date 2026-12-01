@@ -133,7 +133,7 @@ export type RomSizeMeasurement = {
   headroom: number;
 };
 
-type HeadroomEstimator = () => Promise<number>;
+type HeadroomEstimator = (exclude?: ReadonlySet<string>) => Promise<number>;
 
 export class RomBuilder {
   private files: RomFile[];
@@ -169,10 +169,10 @@ export class RomBuilder {
     this.headroomEstimator = estimator;
   }
 
-  async projectedHeadroom() {
+  async projectedHeadroom(exclude?: ReadonlySet<string>) {
     if (!this.headroomEstimator)
       return 0;
-    return Math.max(0, await this.headroomEstimator());
+    return Math.max(0, await this.headroomEstimator(exclude));
   }
 
   cloneForPlanning() {
@@ -210,16 +210,10 @@ export class RomBuilder {
     return clone;
   }
 
-  async measurePackedSize(): Promise<RomSizeMeasurement> {
+  async measurePackedSize(exclude?: ReadonlySet<string>): Promise<RomSizeMeasurement> {
+    let files = this.currentPaddr();
     for (const file of this.files) {
-      if (file.injected || file.paddr !== undefined || file.dma !== undefined) {
-        throw new Error('Cannot measure packed size after injection has started');
-      }
-    }
-
-    let files = 0;
-    for (const file of this.files) {
-      if (file.alias || file.type === 'dummy')
+      if (file.injected || file.alias || file.type === 'dummy' || (file.name && exclude?.has(file.name)))
         continue;
 
       if (file.type === 'uncompressed') {

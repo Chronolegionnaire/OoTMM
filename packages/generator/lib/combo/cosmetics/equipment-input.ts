@@ -1,7 +1,7 @@
 import { equipmentTargetOptions, equipmentTargetOwners, type EquipmentRule, EQUIPMENT_TARGETS, type EquipmentGame, type EquipmentFamily } from '@ootmm/core';
 export { EQUIPMENT_TARGETS, type EquipmentGame, type EquipmentFamily, type EquipmentTargetInfo } from '@ootmm/core';
 import { bufReadU32BE, bufWriteU32BE } from '../util/buffer';
-import { OOT_LINK_ADULT_OFFSETS, OOT_LINK_CHILD_OFFSETS } from './player-model';
+import { ootPartMaterial, OOT_LINK_ADULT_OFFSETS, OOT_LINK_CHILD_OFFSETS } from './player-model';
 import { MM_LINK_OFFSETS } from './mm-model-loader';
 import { PlayerModelGraphCompactor } from './player-model';
 import { classifyPlayerModel, isPlayerModelPak, readPakZobjs } from './player-model';
@@ -239,6 +239,12 @@ class EquipmentObjectEditor {
     return this.append(list);
   }
 
+  ootEquipmentMaterial(source: Uint8Array, roots: number[], mesh: number) {
+    if (roots.length !== 1) return mesh;
+    const setup = ootPartMaterial(source, roots[0]);
+    return setup.length ? this.appendCommands([...setup, 0xde010000, mesh]) : mesh;
+  }
+
   mmBowWithHandMaterial(mesh: number) {
     // The native first-person arm loads its CI8 texture but inherits its palette
     // mode, combiner, lighting and primitive color from the preceding bow.
@@ -429,7 +435,7 @@ function detectPlayAs(data: Uint8Array, part: string): EquipmentSourceItem[] {
     addItem(out, part, data, 'oot', 'oot-hammer', 'Megaton Hammer', 'equipment', 'hammer', { main: roots(e, 'Hammer') }, 'main');
     addItem(out, part, data, 'oot', 'oot-bow', 'Fairy Bow', 'equipment', 'bow', { main: roots(e, 'Bow'), string: roots(e, 'Bow.String') }, 'main');
     addItem(out, part, data, 'oot', 'oot-hookshot', 'Hookshot', 'equipment', 'hookshot', { main: roots(e, 'Hookshot'), spike: roots(e, 'Hookshot.Spike'), chain: roots(e, 'Hookshot.Chain'), reticle: roots(e, 'Hookshot.Aiming.Reticule'), fps: roots(e, 'FPS.Hookshot') }, 'main');
-    addItem(out, part, data, 'oot', 'oot-slingshot', 'Fairy Slingshot', 'equipment', 'slingshot', { main: roots(e, 'Slingshot'), string: roots(e, 'Slingshot.String'), fps: roots(e, 'FPS.Forearm.R') }, 'main');
+    addItem(out, part, data, 'oot', 'oot-slingshot', 'Fairy Slingshot', 'equipment', 'slingshot', { main: roots(e, 'Slingshot'), string: roots(e, 'Slingshot.String') }, 'main');
     addItem(out, part, data, 'oot', 'oot-boomerang', 'Boomerang', 'equipment', 'boomerang', { main: roots(e, 'Boomerang') }, 'main');
     addItem(out, part, data, 'oot', 'oot-ocarina-fairy', 'Fairy Ocarina', 'equipment', 'ocarina-fairy', { main: roots(e, 'Ocarina.1') }, 'main');
     addItem(out, part, data, 'oot', 'oot-ocarina-time', 'Ocarina of Time', 'equipment', 'ocarina-time', { main: roots(e, 'Ocarina.2') }, 'main');
@@ -458,7 +464,7 @@ function detectPlayAs(data: Uint8Array, part: string): EquipmentSourceItem[] {
     addItem(out, part, data, 'mm', 'mm-hero-shield', 'Hero\'s Shield', 'shield', 'hero-shield', { main: roots(e, 'Shield.1') }, 'main');
     addItem(out, part, data, 'mm', 'mm-mirror-shield', 'Mirror Shield', 'shield', 'mirror-shield', { body: roots(e, 'Shield.2'), face: roots(e, 'Shield.2.Face') }, 'body');
     addItem(out, part, data, 'mm', 'mm-bow', 'Hero\'s Bow', 'equipment', 'bow', { main: roots(e, 'Bow'), string: roots(e, 'Bow.String') }, 'main');
-    addItem(out, part, data, 'mm', 'mm-hookshot', 'Hookshot', 'equipment', 'hookshot', { main: roots(e, 'Hookshot'), spike: roots(e, 'Hookshot.Spike'), fps: roots(e, 'FPS.Forearm.R') }, 'main');
+    addItem(out, part, data, 'mm', 'mm-hookshot', 'Hookshot', 'equipment', 'hookshot', { main: roots(e, 'Hookshot'), spike: roots(e, 'Hookshot.Spike') }, 'main');
     addItem(out, part, data, 'mm', 'mm-ocarina-time', 'Ocarina of Time', 'equipment', 'ocarina-time', { main: roots(e, 'Ocarina.2') }, 'main');
   }
 
@@ -868,6 +874,7 @@ function rootPlan(item: EquipmentSourceItem, role: string): RootPlan {
     return meshes?.length ? meshes : null;
   }
   if (r[role]?.length) return r[role];
+  if (role === 'fps' && item.semantic === 'hookshot') return r.main?.length ? r.main : null;
   if (role === 'flight') return r.main?.length ? r.main : null;
   if (item.family === 'sword') {
     if (role === 'main') {
@@ -964,6 +971,8 @@ function applyActionsGrouped(
         }
         imported.set(key, address);
       }
+      if (action.target.game === 'oot' && action.plan !== 'empty')
+        address = editor.ootEquipmentMaterial(sourceData, action.plan, address);
       if (action.target.id === 'mm:bow' && action.slot.role === 'main')
         address = editor.mmBowWithHandMaterial(address);
       writes.push({ action, address });
@@ -1052,7 +1061,7 @@ const DIRECT_EQUIPMENT: Record<string, [string, ...string[]]> = {
   eq_ocarina_fairy: ['ocarina-fairy', 'main'],
   eq_bow: ['bow', 'main', 'string', 'main'],
   eq_slingshot: ['slingshot', 'main', 'string', 'main'],
-  eq_hookshot: ['hookshot', 'spike', 'chain', 'reticle', 'main', 'main'],
+  eq_hookshot: ['hookshot', 'spike', 'chain', 'reticle', 'fps', 'main'],
   eq_shield_deku: ['shield:deku', '', 'shieldBack', 'main'],
   eq_shield_hylian_adult: ['shield:hylian', '', 'main'],
   eq_shield_mirror: ['shield:mirror', 'main'],
@@ -1083,7 +1092,8 @@ export function directEquipmentObject(game: EquipmentGame, name: string, roots: 
     editor.loadSegment(SEG_SOURCE, plan ? item.sourceData : null);
     if (!plan) return editor.processListAddr(root);
     if (plan === 'empty') return 0;
-    const mesh = plan.length === 1 ? editor.processListAddr(plan[0]) : editor.processList(editor.combineListsAddrs(plan));
+    let mesh = plan.length === 1 ? editor.processListAddr(plan[0]) : editor.processList(editor.combineListsAddrs(plan));
+    if (game === 'oot') mesh = editor.ootEquipmentMaterial(item.sourceData, plan, mesh);
     return roles[i] === 'shieldBack' ? editor.transformedMesh(mesh, ootEquipmentBackMatrix('child', true)) : mesh;
   });
   if (editor.flightBounds) entries[0] = editor.orientBoomerangForFlight(entries[0]);

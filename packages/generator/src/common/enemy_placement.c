@@ -738,20 +738,15 @@ void comboEnemyNativeCancelInit(Actor* actor, PlayState* play)
 static void (*sDarkLinkPlayerUpdate)(Player*, PlayState*, Input*);
 static Actor* sStandaloneDarkLink;
 
-static s32 nativeDarkLinkOverrideLimbDraw(PlayState* play, s32 limb, Gfx** dList,
-                                          Vec3f* pos, Vec3s* rot, Player* player, Gfx** gfx)
+static void nativeDarkLinkVoice(Vec3f* pos, u16 sfxId)
 {
-    u32 age = gSave.age;
-    s32 result;
-
-    gSave.age = 0;
-    result = ((s32(*)(PlayState*, s32, Gfx**, Vec3f*, Vec3s*, Player*))0x8007a740)(
-        play, limb, dList, pos, rot, player);
-    gSave.age = age;
-    return result;
+    if (gSave.age == AGE_CHILD && (u32)(sfxId - 0x6800) < 0x20)
+        sfxId += 0x20;
+    ((void (*)(Vec3f*, u16))0x800c4ed0)(pos, sfxId);
 }
 
-PATCH_FUNC(0x808bf70c, nativeDarkLinkOverrideLimbDraw);
+PATCH_CALL(0x808306b8, nativeDarkLinkVoice);
+PATCH_CALL(0x808be38c, nativeDarkLinkVoice);
 
 static int nativeDarkLinkSafeFloor(PlayState* play, CollisionPoly* floor, s32 bgId)
 {
@@ -964,7 +959,6 @@ static void nativeDarkLinkUpdate(Actor* actor, PlayState* play, void (*update)(A
                          !comboEnemyDarkLinkClashedWithPlayer((Player*)actor, link);
     if (actor->draw)
         actor->draw = nativeDarkLinkDraw;
-    ((Player*)actor)->ageProperties = OverlayAddr(0x808512e8);
     if (overlay && actor->colChkInfo.health)
     {
         u8* opacity = overlay + 0x2795;
@@ -997,7 +991,8 @@ static void nativeDarkLinkUpdate(Actor* actor, PlayState* play, void (*update)(A
     if (actor->update && actor->colChkInfo.health &&
         (actor->bgCheckFlags & BGCHECKFLAG_GROUND) && ((Player*)actor)->invincibilityTimer <= 0)
     {
-        actor->shape.yOffset = MAX(actor->shape.yOffset, 300.f);
+        if (gSave.age == AGE_ADULT)
+            actor->shape.yOffset = MAX(actor->shape.yOffset, 300.f);
         if (actor->floorHeight > -30000.f && actor->world.pos.y < actor->floorHeight &&
             actor->world.pos.y > actor->floorHeight - 30.f)
             actor->world.pos.y = actor->floorHeight;

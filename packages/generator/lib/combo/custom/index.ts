@@ -1,3 +1,4 @@
+import { DARK_LINK_STOCK_HANDS, darkLinkDrawTable, darkLinkModel } from '../cosmetics/dark-link';
 import type { Game } from '@ootmm/data';
 import type { DecompressedRoms } from '../decompress';
 
@@ -1299,6 +1300,19 @@ class CustomAssetsBuilder {
     await this.addObjectFile('MASK_ADULT', 'object_gi_maskadult.zobj', [0x060009B0, 0x06000B90,]);
     await this.addObjectFile('MASK_ADULT_TRANSFORM_PLAYER', 'object_mask_adult.zobj', [0x0a000900,]);
     await this.addObjectFile('ADULT_MASK_EQUIPMENT', 'adult_mask_equipment_standalone.zobj', [0x0a000920,]);
+
+    const darkLinkLists: number[] = [];
+    for (const game of ['oot', 'mm'] as const) {
+      const keep = await getObjectBuffer(this.roms, game, 'objects/gameplay_keep');
+      for (const age of ['child', 'adult'] as const) {
+        const player = game === 'mm' && age === 'adult'
+          ? await raw('mm_adult_link.zobj')
+          : await getObjectBuffer(this.roms, game, 'objects/object_link_' + (age === 'adult' ? 'boy' : 'child'));
+        darkLinkLists.push(this.addRawData(`custom/dark_lists_${game}_${age}`, darkLinkModel(player, DARK_LINK_STOCK_HANDS[game][age], false, keep), true));
+      }
+    }
+
+    this.cg.define('CUSTOM_DARK_LINK_LIST_TABLE', this.addRawData('custom/dark_list_table', darkLinkDrawTable(darkLinkLists), false));
 
     /* Add the object table */
     const objectTableBuffer = toU32Buffer(this.objectVroms.map(o => [o.vstart, o.vend]).flat());

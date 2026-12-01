@@ -2,15 +2,19 @@
 #include <combo/mm/dark_link.h>
 #include <combo/sfx.h>
 
-extern void comboEnemySfxGeneral(u16, Vec3f*, u8, f32*, f32*, s8*);
-
-void comboMmDarkLinkControllerVoice(Actor* actor, u16 sfxId)
+void comboMmDarkLinkVoice(Actor* actor, u16 sfxId)
 {
     static f32 frequency = 0.7950898f;
     static s8 reverb = 35;
+    Player* fighter = (Player*)actor;
+    AudioSfx_PlaySfx(sfxId + fighter->ageProperties->voiceSfxIdOffset,
+                     &actor->projectedPos, 4, &frequency, &gSfxDefaultFreqAndVolScale, &reverb);
+}
 
+void comboMmDarkLinkControllerVoice(Actor* actor, u16 sfxId)
+{
     if (actor && actor->id == MM_DARK_LINK_ACTOR_ID && (sfxId - 0x6800u <= 2 || sfxId == 0x6814))
-        comboEnemySfxGeneral(sfxId, &actor->projectedPos, 4, &frequency, &gSfxDefaultFreqAndVolScale, &reverb);
+        comboMmDarkLinkVoice(actor, sfxId);
 }
 
 extern s32 DarkLink_OriginalHostileLockOn(Player* player);
