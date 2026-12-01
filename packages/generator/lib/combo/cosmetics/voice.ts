@@ -461,7 +461,6 @@ const AUDIO_SAMPLE_RATE = 32000;
 // Both audio engines clamp playback ratios just below 4x.
 const MAX_CUSTOM_VOICE_SAMPLE_RATE = Math.floor(3.99996 * AUDIO_SAMPLE_RATE);
 const MIN_POOLED_VOICE_SAMPLE_RATE = 8000;
-const VOICE_ROM_SAFETY_MARGIN = 0x00020000;
 const OOT_HUMAN_VOICE_SAMPLE_BANK_ID = 7;
 const MM_HUMAN_VOICE_SAMPLE_BANK_ID = 3;
 const MM_HUMAN_VOICE_FILE_ALIGNMENT = 0x10;
@@ -2994,6 +2993,7 @@ export async function patchPlayerVoices(
     builder: RomBuilder,
     ootVoices: PlayerVoicePair,
     mmVoices: PlayerVoicePair,
+    storageLimit = Infinity,
 ) {
     const hasOotAdult = hasVoices(ootVoices.adult);
     const hasOotChild = hasVoices(ootVoices.child);
@@ -3003,7 +3003,7 @@ export async function patchPlayerVoices(
     if (!hasOotAdult && !hasOotChild && !hasMmAdult && !hasMmChild && !ootVoices.ocarina && !mmVoices.ocarina) return false;
 
     const projectedHeadroom = await builder.projectedHeadroom();
-    const extraStorageBudget = Math.max(0, projectedHeadroom - VOICE_ROM_SAFETY_MARGIN);
+    const extraStorageBudget = Math.min(projectedHeadroom, storageLimit);
 
     const state: PatchState = {
         decoded: new Map(),
@@ -3039,7 +3039,7 @@ export async function patchPlayerVoices(
     if (state.privateVoiceBanks.size) {
         const bankFiles = new Set([...state.privateVoiceBanks.values()].map(bank => bank.fileName));
         const headroom = await builder.projectedHeadroom(bankFiles);
-        state.extraStorageBudget = Math.min(state.extraStorageBudget, Math.max(0, headroom - VOICE_ROM_SAFETY_MARGIN));
+        state.extraStorageBudget = Math.min(state.extraStorageBudget, headroom);
     }
 
     const resolvedMmChildTargets =

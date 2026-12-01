@@ -310,7 +310,7 @@ async function readPak(data: Uint8Array) {
     return pair;
 }
 
-async function readZip(data: Uint8Array) {
+async function readZip(data: Uint8Array, allowBundle = true): Promise<PlayerVoicePair> {
     const pair = emptyPair();
     const zip = await JSZip.loadAsync(data);
     const entries = Object.values(zip.files).filter((entry) => !entry.dir);
@@ -320,6 +320,24 @@ async function readZip(data: Uint8Array) {
     );
 
     if (maps.length === 0) {
+        if (allowBundle) {
+            for (const age of ['adult', 'child'] as const) {
+                const candidates = entries.filter(entry => {
+                    const path = normalizedPathKey(entry.name);
+                    return !path.split('/').includes('__macosx') &&
+                        ('/' + path).includes('/voices/' + age + '/') && /\.(zip|pak)$/.test(path);
+                });
+                if (candidates.length > 1)
+                    throw new Error(`Multiple ${age} voice packs found. Select one of the inner voice files.`);
+                if (!candidates.length) continue;
+                const entry = candidates[0];
+                const bytes = await entry.async('uint8array');
+                const voices = isPlayerVoicePak(bytes) ? await readPak(bytes) : await readZip(bytes, false);
+                pair[age] = voices[age] ?? voices[age === 'adult' ? 'child' : 'adult'];
+                pair.ocarina = voices.ocarina ?? pair.ocarina;
+            }
+            if (pair.child || pair.adult || pair.ocarina) return pair;
+        }
         throw new Error('Voice ZIP does not contain voice_map.json');
     }
 
