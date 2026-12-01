@@ -21653,6 +21653,12 @@ encounters:
     minibossEncounter: false
     excluded: false
 sharedPolicies:
+  Grottos - exclude large enemies:
+    # Cover every room, setup and grotto instance, including shuffled children.
+    rooms:
+      - { game: oot, scene: 62 }
+      - { game: mm, scene: 7 }
+    deny: large-enemies
   Confined rooms - exclude large enemies:
     rooms:
       - { game: mm, scene: 33, room: 0 } # Snowhead Temple entrance block
@@ -27672,8 +27678,8 @@ sharedPolicies:
         slots:
           - 8
           - 9
-    allow:
-      - all-enemies
+    # Preserve the authored placement and throw behavior.
+    preserve: true
   mm/GB/Great Bay Temple Baba Room Surface - Bio Baba lily pad:
     rooms:
       - game: mm
@@ -27709,8 +27715,8 @@ sharedPolicies:
           - 17
           - 18
           - 19
-    allow:
-      - all-enemies
+    # Preserve the authored placement and throw behavior.
+    preserve: true
   mm/Temple Great Bay/Room 5/Setup 0 - Great Bay Gekko:
     rooms:
       - game: mm
@@ -31773,6 +31779,7 @@ sharedPolicies:
       - game: mm
         actor: 386
 policyOrder:
+  - Grottos - exclude large enemies
   - Confined rooms - exclude large enemies
   - oot/Temple Spirit - Adult Beamos and Anubis room requires flying enemies
   - mm/Deku Palace JP Line and Climb grottos - exclude Club Moblin

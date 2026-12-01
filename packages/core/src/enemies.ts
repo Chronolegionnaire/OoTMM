@@ -4203,8 +4203,8 @@ export function enemyPreservesNativeHeight(game: Game, actorId: number): boolean
   return enemySpawnMacroMatches('preserves-native-height', { target: { game, actorId } });
 }
 
-export function enemyRequiresGroundPlacement(game: Game, actorId: number): boolean {
-  return enemySpawnMacroMatches('mandatory-ground', { target: { game, actorId } });
+export function enemySpawnsWithGravity(game: Game, actorId: number): boolean {
+  return enemySpawnMacroMatches('spawn-with-gravity', { target: { game, actorId } });
 }
 
 export function enemyCanRespawn(game: Game, actorId: number, params: number): boolean {
