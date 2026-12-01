@@ -1649,13 +1649,41 @@ function verifiedScriptedMmArenas(rom: Uint8Array, loc: ScriptedMmArenaLocation,
   return rows;
 }
 
+function verifyScriptedMmRebuiltSource(fact: Pick<typeof scriptedArenaFacts.nativeSources[number],
+  'actorId' | 'overlay' | 'table' | 'profileBytes' | 'vromStart' | 'vromEnd'>, addresses: GameAddresses, patch: Patchfile): boolean {
+  const original = addresses.mm.fileFromROM(fact.vromStart), last = addresses.mm.fileFromROM(fact.vromEnd - 1);
+  const table = addresses.mm.fileFromROM(fact.table), tableEnd = addresses.mm.fileFromROM(fact.table + 31);
+  if (original.offset || original.name !== last.name || last.offset !== fact.vromEnd - fact.vromStart - 1 ||
+    !patch.removedFiles.includes(original.name) || patch.removedFiles.includes(table.name) ||
+    patch.newFiles.some(file => file.name === original.name || file.name === table.name) ||
+    table.name !== tableEnd.name || tableEnd.offset !== table.offset + 31 ||
+    (patch.patches[table.name] ?? []).some(row => row.addr < table.offset + 32 && row.addr + row.data.length > table.offset + 24))
+    return false;
+
+  const { overlay, vram, profile, layout } = installedEnemyDependency(patch, 'mm', addresses.mm, fact.actorId, 9,
+    `ovl/mm/mm_ovl_${fact.overlay}.zovlx`);
+  if (!bufEqual(overlay.data.subarray(profile, profile + 16), hex(fact.profileBytes).subarray(0, 16)))
+    return false;
+  for (const offset of [16, 20, 24, 28]) {
+    const callback = bufReadU32BE(overlay.data, profile + offset);
+    if (callback % 4 || callback < vram[0] || callback + 4 > vram[0] + layout.textSize)
+      return false;
+  }
+  return true;
+}
+
 function verifyScriptedMmNativeSource(rom: Uint8Array, actorId: number, addresses?: GameAddresses, patch?: Patchfile): boolean {
   const fact = [...scriptedArenaFacts.nativeSources, ...scriptedArenaFacts.nativeSupports, ...scriptedArenaFacts.nativeTargets].find(f => f.actorId === actorId);
   if (!fact) return false;
   try {
     if (fact.vromStart < 0 || fact.vromEnd > rom.length || CRC32.buf(rom.subarray(fact.vromStart, fact.vromEnd)) >>> 0 !== fact.crc32 ||
       !rom.subarray(fact.table, fact.table + 32).every((b, i) => b === parseInt(fact.tableBytes.slice(i * 2, i * 2 + 2), 16))) return false;
-    if (patch && actorId === 0x184) {
+    const rebuilt = [0x7, 0x12c, 0x144].includes(actorId) &&
+      patch?.newFiles.some(file => file.name === `ovl/mm/mm_ovl_${fact.overlay}.zovlx`);
+    if (patch && rebuilt) {
+      if (!addresses || !verifyScriptedMmRebuiltSource(fact, addresses, patch)) return false;
+    }
+    else if (patch && actorId === 0x184) {
       verifyNativeActivationSource('Eyegore', 'mm', nativeEyegoreFacts.mm, rom, addresses, patch);
     }
     else if (patch) {
@@ -1685,6 +1713,25 @@ function verifyScriptedMmNativeSource(rom: Uint8Array, actorId: number, addresse
     return scriptedArenaFacts.supportDependencies.filter(d => d.sourceId === actorId).every(d => verifyScriptedMmNativeSource(rom, d.supportId, addresses, patch));
   } catch {
     return false;
+  }
+}
+
+function verifyScriptedMmPlacements(plan: EnemyPlan, records: readonly NativePlacementRecord[],
+  foreign: ReadonlyMap<string, ForeignEnemyPlacement>): void {
+  for (const pair of plan.filter(row => row.kind === 'scripted')) {
+    const source = scriptedMmSource(pair.source), target = enemyDefinition(pair.target);
+    if (!source) throw new Error('Unknown scripted MM source: ' + pair.source);
+    if (enemyKeepsNativeEncounter('mm', source.actorId, source.spawnParams, target)) continue;
+    const targetId = target.game === 'mm' ? target.actorId : foreign.get(target.key)?.actorId;
+    const roots = SCRIPTED_MM_ARENAS.flatMap(arena => arena.roots
+      .filter(root => root.actorId === source.actorId).map(root => ({ arena, root })));
+    if (!roots.length) throw new Error('Missing scripted MM arena: ' + pair.source);
+    for (const { arena, root } of roots) {
+      if (!records.some(row => row.vrom === root.offset && row.operation === 128 &&
+        row.targetId === targetId && row.targetParams === target.spawnParams))
+        throw new Error(`Scripted MM replacement was not installed: ${pair.source} -> ${pair.target} ` +
+          `(scene 0x${arena.scene.toString(16)}, room ${arena.room}, slot ${root.slot})`);
+    }
   }
 }
 
@@ -3156,6 +3203,7 @@ export function patchEnemies(plan: EnemyPlan, roms: DecompressedRoms, addresses:
     patch.meta.enemyShuffle ??= {};
     const exactMeta = exactApplied ? patch.meta.enemyShuffle[game] : undefined;
     patch.meta.enemyShuffle[game] = { ...exactMeta, replaced: (exactMeta?.replaced ?? 0) + replaced, arenaReplaced, plan: plan.filter(p => enemyDefinition(p.source).game === game) };
+    if (game === 'mm') verifyScriptedMmPlacements(supplementalPlan, records, foreignTargets);
     installNativePlacements(game, rom, patch, [...exactRecords, ...records], addresses);
   }
   installChaoticPlacements('oot', patch, chaoticOotPools);

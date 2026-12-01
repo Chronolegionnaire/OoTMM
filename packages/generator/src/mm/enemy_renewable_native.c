@@ -28,6 +28,14 @@ _Static_assert(__builtin_offsetof(NativeGuay, actionFunc) == 0x188, "MM Guay act
 _Static_assert(__builtin_offsetof(NativeChuchu, actionFunc) == 0x144, "MM ChuChu action");
 _Static_assert(__builtin_offsetof(NativeBubble, actionFunc) == 0x248, "MM Blue Bubble action");
 
+static void nativeChuchuActivate(Actor* actor)
+{
+    if (actor->id != ACTOR_EN_SLIME || !actor->update || !actor->colChkInfo.health ||
+        ((NativeChuchu*)actor)->actionFunc != (ActorFunc)actorAddr(ACTOR_EN_SLIME, 0x80a2f140))
+        return;
+    ((void (*)(Actor*))actorAddr(ACTOR_EN_SLIME, 0x80a2f180))(actor);
+}
+
 static void renewableUpdate(Actor* actor, PlayState* play)
 {
     if (actor->id == ACTOR_EN_CROW)
@@ -76,6 +84,7 @@ static void renewableInit(Actor* actor, PlayState* play)
     }
     if (actor->id == ACTOR_EN_CROW)
         comboEnemyNativeGuaySize(actor);
+    nativeChuchuActivate(actor);
     if (actor->update)
         actor->update = renewableUpdate;
 }
@@ -101,6 +110,7 @@ Actor* comboEnemyNativeRenewableSpawn(ActorContext* ctx, ActorEntry* entry, Play
     {
         if (id == ACTOR_EN_CROW)
             comboEnemyNativeGuaySize(actor);
+        nativeChuchuActivate(actor);
         actor->update = renewableUpdate;
     }
     return actor;
