@@ -13,7 +13,7 @@ import {
   nativeFightRestorationSource, nativeFightRestorationRoomAllowed, nativeFightRestorationCombat, scriptedMmSource, scriptedMmTargetAllowed, BIG_OCTO_ARENA_COMBAT_TARGETS,
   nativeMinibossVariant, nativeArenaCombatTarget, enemyDefinition,
   enemyCanRespawn, enemyShuffleExcluded, enemyGoldTargetPool, nativeEnemyOnDemandObjects, mmAquaticTarget, tentacleSlot,
-  enemyIsElevatedSource, enemyPreservesNativeHeight, enemyRequiresGroundPlacement,
+  enemyIsElevatedSource, enemyPreservesNativeHeight, enemySpawnsWithGravity,
   mmAquaticSlot, enemyIsCarnivorousLily, ootWaterSurfaceSlot, mmWaterSurfaceSlot, tentacleSlotAt, MM_NATIVE_SCENES, isOotEnemizerNativeExtensionChoice, ootNativeChoiceAllows,
   OOT_ENEMIZER, ENEMY_SOURCE_ADDITIONS, ootEnemizerLocationKey,
   enemyPlanVirtualFloor, enemyPlanEncounterId, spawnEncounter,
@@ -134,8 +134,8 @@ function needsGroundPlacement(host: Game, source: number, target: EnemyDefinitio
   return !!target && target.habitat === 'ground' &&
     !mmAquaticTarget(target.game, target.actorId, target.spawnParams) &&
     !enemyPreservesNativeHeight(target.game, target.actorId) &&
-    (enemyRequiresGroundPlacement(target.game, target.actorId) || enemyIsElevatedSource(host, source) ||
-      elevatedEnemySources.has(`${host}/${source}`));
+    !enemySpawnsWithGravity(target.game, target.actorId) &&
+    (enemyIsElevatedSource(host, source) || elevatedEnemySources.has(`${host}/${source}`));
 }
 
 function exactMmActivationRecords(rom: Uint8Array, plan: EnemyPlan, patch: Patchfile): NativePlacementRecord[] {
@@ -465,7 +465,9 @@ function prepareOotEnemizerActor(choice: OotEnemizerChoice, original: Uint8Array
     ['Octorok', 'Stinger', 'Stingray'].includes(choice.target.name) &&
     !(metadata?.restrictions as readonly string[] | undefined)?.some(rule => rule === 'UNDERWATER' || rule === 'ABOVE_WATER') &&
     !(metadata?.meets as readonly string[] | undefined)?.includes('ABOVE_WATER');
-  const raycast = ceiling || lilySurface || grounded || metadata?.skipRaycast || (!imported && id === 0x95) ? 0 : 32;
+  /* Falling targets must also bypass the default OoT floor snap. */
+  const falling = !!target && enemySpawnsWithGravity(target.game, target.actorId);
+  const raycast = ceiling || lilySurface || grounded || falling || metadata?.skipRaycast || (!imported && id === 0x95) ? 0 : 32;
   let adjustment = 0;
   if (!imported) {
     if (dryAquatic) adjustment = 28;
@@ -2407,7 +2409,8 @@ function installEnemySplits(game: Game, patch: Patchfile, choices: ReadonlyMap<n
     const enemy = enemyDefinition(name);
     const actorId = enemy.game === game ? enemy.actorId : foreign.get(name)?.actorId;
     if (!actorId) throw new Error('Invalid enemy split target');
-    bufWriteU16BE(data, offset, actorId | (enemy.habitat === 'ground' ? 0x8000 : 0));
+    const grounded = enemy.habitat === 'ground' && !enemySpawnsWithGravity(enemy.game, enemy.actorId);
+    bufWriteU16BE(data, offset, actorId | (grounded ? 0x8000 : 0));
     bufWriteU16BE(data, offset + 2, enemy.spawnParams);
   };
   let cursor = 0;
@@ -2840,7 +2843,8 @@ export function patchEnemies(plan: EnemyPlan, roms: DecompressedRoms, addresses:
     if (!row) return;
     const target = enemyDefinition(row.target);
     const choice = dynamicEnemyChoice('oot', target, foreignTargets);
-    const operation = choice.operation | (target.habitat === 'ground' ? 1024 : 0);
+    const grounded = target.habitat === 'ground' && !enemySpawnsWithGravity(target.game, target.actorId);
+    const operation = choice.operation | (grounded ? 1024 : 0);
     [choice.id, choice.params, encounterDynamicOperation(row, operation), 1].forEach((value, field) =>
       bufWriteU16BE(burial, i * 8 + field * 2, value));
     supplementalRooms.push({ game: 'oot', source: row.source, target: row.target, scene: slot.scene, room: slot.room });

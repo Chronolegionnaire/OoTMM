@@ -58,7 +58,7 @@
       - 655 # Captain Keeta
       - 101 # Great Bay Gekko
       - 67 # Gomess
-      - 392 # Eyegore
+      - 388 # Eyegore
   - game: oot
     actor: 29 # Ground and Flying Peahat
     params: [0, 65535]
@@ -156,7 +156,9 @@
     - game: oot
       actor: 222
 
-"mandatory-ground":
+# ChuChus already fall under gravity while their initial state waits to land.
+# Keep their spawn position instead of searching for a floor before spawning.
+"spawn-with-gravity":
   game: mm
   actor: 330
 
