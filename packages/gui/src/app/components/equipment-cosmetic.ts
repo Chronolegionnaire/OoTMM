@@ -5,6 +5,7 @@ export type { EquipmentRule } from '@ootmm/core';
 export type EquipmentFileConfig = { version: 1; game: EquipmentGame; rules: EquipmentRule[] };
 export type EquipmentDetectedItem = {
   sourceId: string;
+  sourcePath?: string;
   label: string;
   family: EquipmentFamily;
   semantic: string;
@@ -296,7 +297,9 @@ async function inspectRaw(data: Uint8Array) {
   const entries = await pakZobjs(data);
   if (entries) {
     const out: EquipmentDetectedItem[] = [];
-    for (const zobj of entries) out.push(...inspectZobj(zobj.data, zobj.name));
+    for (const zobj of entries) {
+      for (const item of inspectZobj(zobj.data, zobj.name)) out.push({ ...item, sourcePath: zobj.name });
+    }
     return out;
   }
   return inspectZobj(data, 'asset');
@@ -308,16 +311,34 @@ export async function inspectEquipmentFile(file: File): Promise<EquipmentInspect
   return { items: await inspectRaw(stripped.raw), config: stripped.config };
 }
 
+export async function equipmentFromPlayerModel(file: File, game: EquipmentGame) {
+  const { raw } = stripConfig(new Uint8Array(await file.arrayBuffer()));
+  const items = await inspectRaw(raw);
+  if (!items.length) return null;
+  return {
+    file: writeEquipmentConfig(file, raw, game, equipmentFileRules(items, new Map())),
+    async matches(other: File) {
+      if (other.name !== file.name || other.size < raw.length) return false;
+      const existing = stripConfig(new Uint8Array(await other.arrayBuffer())).raw;
+      return existing.length === raw.length && bytesEqual(existing, 0, raw);
+    },
+  };
+}
+
 export async function configureEquipmentFile(file: File, game: EquipmentGame, rules?: EquipmentRule[]) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const stripped = stripConfig(bytes);
   const items = await inspectRaw(stripped.raw);
   if (!items.length) throw new Error(`${file.name} contains no supported equipment`);
   const owners = equipmentTargetOwners(items, game, rules ?? (stripped.config?.game === game ? stripped.config.rules : []));
-  const config: EquipmentFileConfig = { version: 1, game, rules: equipmentFileRules(items, owners) };
+  return writeEquipmentConfig(file, stripped.raw, game, equipmentFileRules(items, owners));
+}
+
+function writeEquipmentConfig(file: File, raw: Uint8Array, game: EquipmentGame, rules: EquipmentRule[]) {
+  const config: EquipmentFileConfig = { version: 1, game, rules };
   const json = encoder.encode(JSON.stringify(config));
-  const out = new Uint8Array(stripped.raw.length + json.length + 4 + CONFIG_MAGIC.length);
-  out.set(stripped.raw, 0); out.set(json, stripped.raw.length); writeU32(out, stripped.raw.length + json.length, json.length);
-  out.set(CONFIG_MAGIC, stripped.raw.length + json.length + 4);
+  const out = new Uint8Array(raw.length + json.length + 4 + CONFIG_MAGIC.length);
+  out.set(raw, 0); out.set(json, raw.length); writeU32(out, raw.length + json.length, json.length);
+  out.set(CONFIG_MAGIC, raw.length + json.length + 4);
   return new File([out], file.name, { type: file.type, lastModified: file.lastModified });
 }

@@ -39,7 +39,6 @@ import {
   prepareStockMmAdultModel,
 } from './mm-model-loader.ts';
 import { mergePlayerVoiceInputs, resolvePlayerVoiceInput } from './voice-input';
-import { patchPlayerVoices } from './voice';
 import {
   applyEquipmentOverridesToMmGameplayKeep,
   applyEquipmentOverridesToMmModel,
@@ -764,7 +763,7 @@ class CosmeticsPass {
     return growth;
   }
 
-  async run(): Promise<string | null> {
+  async run() {
     const c = this.opts.cosmetics;
 
     /* Create a random number generator */
@@ -900,12 +899,6 @@ class CosmeticsPass {
         mmAdultVoiceInput
     );
 
-    await patchPlayerVoices(
-        this.builder,
-        ootVoices,
-        mmVoices
-    );
-
     /* Custom music */
     if (c.music) {
       this.patchSymbol('MUSIC_CUSTOM', new Uint8Array([0x01]));
@@ -925,16 +918,13 @@ class CosmeticsPass {
       this.patchSymbol('GERUDO_TUNIC', new Uint8Array([0x01]));
     }
 
-    const log = this.logWriter.emit();
-    if (log !== '') {
-      return log;
-    } else {
-      return null;
-    }
+    const voices = c.voiceOotChildLink || c.voiceOotAdultLink || c.voiceMmChildLink || c.voiceMmAdultLink
+      ? { oot: ootVoices, mm: mmVoices } : null;
+    return { log: this.logWriter.emit() || null, voices };
   }
 }
 
-export async function cosmetics(monitor: Monitor, opts: Options, builder: RomBuilder, symbols: Record<Game, Map<string, number[]>>, mmEnemyModelReserve?: number, directRoots?: DirectEquipmentRoots): Promise<string | null> {
+export async function cosmetics(monitor: Monitor, opts: Options, builder: RomBuilder, symbols: Record<Game, Map<string, number[]>>, mmEnemyModelReserve?: number, directRoots?: DirectEquipmentRoots) {
   const x = new CosmeticsPass(monitor, opts, builder, mmEnemyModelReserve, symbols, directRoots);
   return x.run();
 }

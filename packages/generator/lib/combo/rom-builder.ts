@@ -10,6 +10,8 @@ const ROM_SIZE = 64 * 1024 * 1024;
 const ROM_META_SIZE = 0x1000;
 const ROM_DATA_LIMIT = ROM_SIZE - ROM_META_SIZE;
 
+export class RomCapacityError extends Error {}
+
 function u32(v: number) {
   return v >>> 0;
 }
@@ -231,7 +233,7 @@ export class RomBuilder {
       files,
       extraDma,
       total,
-      headroom: Math.max(0, ROM_DATA_LIMIT - total),
+      headroom: ROM_DATA_LIMIT - total,
     };
   }
 
@@ -239,7 +241,7 @@ export class RomBuilder {
     const end = this.paddr + size;
     const limit = this.out.length - 0x1000;
     if (end > limit) {
-      throw new Error(`ROM too large while packing ${name ?? 'an unnamed file'} (${end.toLocaleString()} bytes, limit ${limit.toLocaleString()})`);
+      throw new RomCapacityError(`ROM too large while packing ${name ?? 'an unnamed file'} (${end.toLocaleString()} bytes, limit ${limit.toLocaleString()})`);
     }
     const address = this.paddr;
     this.paddr = end;

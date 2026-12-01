@@ -7,6 +7,7 @@ import { CheckboxField } from './ui/CheckboxField';
 import { FileSelectField, FileUploadTile, SelectField } from './ui';
 import {
   configureEquipmentFile,
+  equipmentFromPlayerModel,
   inspectEquipmentFile,
   targetsForItem,
   type EquipmentGame,
@@ -46,10 +47,25 @@ function CosmeticTooltips({ cosmetic }: { cosmetic: string }) {
   </>;
 }
 
+async function addModelEquipment(cosmetic: keyof Cosmetics, file: File, game: EquipmentGame) {
+  const equipment = await equipmentFromPlayerModel(file, game);
+  if (!equipment) return;
+  const key = game === 'oot' ? 'equipmentOot' : 'equipmentMm';
+  while (useStore.getState().cosmetics[cosmetic] === file) {
+    const current = useStore.getState().cosmetics[key];
+    const matches = await Promise.all(current.map(entry => entry instanceof File && equipment.matches(entry)));
+    if (current !== useStore.getState().cosmetics[key]) continue;
+    if (!matches.includes(true) && useStore.getState().cosmetics[cosmetic] === file)
+      useStore.getState().setCosmetic(key, [...current, equipment.file]);
+    return;
+  }
+}
+
 function Cosmetic({ cosmetic }: { cosmetic: keyof Cosmetics }) {
   const cosmetics = useStore(state => state.cosmetics);
   const setCosmetic = useStore(state => state.setCosmetic);
   const data = COSMETICS.find(x => x.key === cosmetic)!;
+  const [equipmentError, setEquipmentError] = useState('');
 
   switch (data.type) {
     case 'color': {
@@ -72,13 +88,22 @@ function Cosmetic({ cosmetic }: { cosmetic: keyof Cosmetics }) {
     }
     case 'file':
       return (
-        <FileSelectField
+        <div><FileSelectField
           imageSrc={ootmmLogo}
           label={data.name}
           accept={data.ext.split(',').map(ext => `.${ext.trim()}`).join(',')}
           file={cosmetics[cosmetic] as File | null}
-          onInput={(f) => setCosmetic(cosmetic, f)}
-        />
+          onInput={f => {
+            setCosmetic(cosmetic, f);
+            setEquipmentError('');
+            if (f && cosmetic.startsWith('model')) {
+              void addModelEquipment(cosmetic, f, cosmetic.startsWith('modelOot') ? 'oot' : 'mm').catch(error => {
+                if (useStore.getState().cosmetics[cosmetic] === f)
+                  setEquipmentError(`Could not inspect equipment in ${f.name}: ${errorMessage(error)}`);
+              });
+            }
+          }}
+        />{equipmentError && <div role="alert" className="text-sm text-red-400">{equipmentError}</div>}</div>
       );
     case 'boolean':
       return (
@@ -107,6 +132,7 @@ function EquipmentFileRow({
   localCount,
   game,
   info,
+  earlierOwners,
   onRemove,
   onMove,
   onReplace,
@@ -117,6 +143,7 @@ function EquipmentFileRow({
   localCount: number;
   game: EquipmentGame;
   info?: Inspected;
+  earlierOwners: ReadonlyMap<string, string>;
   onRemove: (globalIndex: number) => void;
   onMove: (localIndex: number, delta: number) => void;
   onReplace: (original: File, file: File, info: Inspected) => void;
@@ -173,6 +200,7 @@ function EquipmentFileRow({
         <div className="flex gap-2 items-start">
           <div className="flex-1 min-w-0">
             <div className="font-medium">{item.label}</div>
+            {item.sourcePath && <div className="text-sm break-all">{item.sourcePath}</div>}
             <div className="text-xs opacity-70">
               Detected {item.family}{item.nativeGame ? ` · source ${item.nativeGame.toUpperCase()}` : ''}
               {crossGame ? ' · cross-game mapping' : ''}
@@ -189,6 +217,8 @@ function EquipmentFileRow({
               <input type="checkbox" checked={owner === item.sourceId} disabled={claimed}
                 onChange={event => updateRule(item.sourceId, option.id, event.currentTarget.checked)} />
               {option.label}
+              {owner === item.sourceId && earlierOwners.has(option.id) &&
+                <span className="text-xs text-yellow-400">Overrides {earlierOwners.get(option.id)}</span>}
             </label>;
           })}
         </fieldset>}
@@ -231,11 +261,17 @@ function EquipmentFilesField({ game, label, cosmeticKey }: { game: EquipmentGame
     }
   }, [files]);
 
-  const entries = files.map((file, globalIndex) => ({
-    file,
-    globalIndex,
-    info: inspectionCache.current.get(file),
-  }));
+  const priorOwners = new Map<string, string>();
+  const entries = files.map((file, globalIndex) => {
+    const info = inspectionCache.current.get(file);
+    const earlierOwners = new Map(priorOwners);
+    const inspection = info?.inspection;
+    if (inspection) {
+      const owners = equipmentTargetOwners(inspection.items, game, inspection.config?.rules);
+      for (const target of owners.keys()) priorOwners.set(target, `#${globalIndex + 1} ${file.name}`);
+    }
+    return { file, globalIndex, info, earlierOwners };
+  });
 
   const setFiles = (next: File[]) => setCosmetic(cosmeticKey, next);
 
@@ -359,6 +395,7 @@ function EquipmentFilesField({ game, label, cosmeticKey }: { game: EquipmentGame
         localCount={entries.length}
         game={game}
         info={entry.info}
+        earlierOwners={entry.earlierOwners}
         onRemove={(globalIndex) => setFiles(files.filter((_, index) => index !== globalIndex))}
         onMove={move}
         onReplace={replace}
