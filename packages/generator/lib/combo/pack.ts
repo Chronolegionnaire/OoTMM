@@ -199,12 +199,37 @@ export async function pack(args: PackArgs): Promise<PackOutput> {
     }
   }
 
-  romBuilder.setHeadroomEstimator(async () => {
+  async function prepareStorage(builder: RomBuilder, log?: (message: string) => void) {
+    prepareSoulPreviewSources(builder, patchfile);
+    const audioDedupe = process.env.OOTMM_DISABLE_AUDIO_DEDUPE ? null : applyAudioOnlyDedupe(roms, builder);
+    if (audioDedupe) {
+      for (const row of audioDedupe.savings)
+        log?.(`Pack: ${row.name} dedupe saved ${row.bytes.toLocaleString()} bytes`);
+      log?.(`Pack: Audio dedupe saved ${audioDedupe.savedBytes.toLocaleString()} bytes`);
+    }
+    await injectFirst('oot', builder, 6);
+    await injectFirst('mm', builder, 6);
+    audioDedupe?.finalizePhysicalTables();
+    verifyNativeAudioPhysicalLayout(builder, audioDedupe !== null);
+    for (const game of GAMES) {
+      for (const name of ['makerom', 'boot', 'dmadata']) {
+        const file = builder.fileByNameRequired(`${game}/${name}`);
+        if (file.vaddr === undefined || file.paddr !== NATIVE_AUDIO_PHYSICAL_BASE[game] + file.vaddr)
+          throw new Error(`Fixed boot/DMA file moved: ${game}/${name}`);
+      }
+    }
+    if (!process.env.OOTMM_DISABLE_ANIMATION_DEDUPE) {
+      const animations = await applyAnimationStorageDedupe(builder, patchfile);
+      if (animations)
+        log?.(`Pack: Address-preserving animation dedupe saved ${animations.savedBytes.toLocaleString()} bytes (${animations.tableBytes} bytes of map, ${animations.ranges.join('/')} ranges)`);
+    }
+    applyWholeFileDedupe(builder);
+  }
+
+  romBuilder.setHeadroomEstimator(async exclude => {
     const planning = romBuilder.cloneForPlanning();
-    if (!process.env.OOTMM_DISABLE_AUDIO_DEDUPE)
-      applyAudioOnlyDedupe(roms, planning);
-    applyWholeFileDedupe(planning);
-    return (await planning.measurePackedSize()).headroom;
+    await prepareStorage(planning);
+    return (await planning.measurePackedSize(exclude)).headroom;
   });
 
   /* Apply cosmetics */
@@ -230,30 +255,7 @@ export async function pack(args: PackArgs): Promise<PackOutput> {
     }
   }
 
-  prepareSoulPreviewSources(romBuilder, patchfile);
-  const audioDedupe = process.env.OOTMM_DISABLE_AUDIO_DEDUPE ? null : applyAudioOnlyDedupe(roms, romBuilder);
-  if (audioDedupe) {
-    for (const row of audioDedupe.savings)
-      monitor.log(`Pack: ${row.name} dedupe saved ${row.bytes.toLocaleString()} bytes`);
-    monitor.log(`Pack: Audio dedupe saved ${audioDedupe.savedBytes.toLocaleString()} bytes`);
-  }
-  await injectFirst('oot', romBuilder, 6);
-  await injectFirst('mm', romBuilder, 6);
-  audioDedupe?.finalizePhysicalTables();
-  verifyNativeAudioPhysicalLayout(romBuilder, audioDedupe !== null);
-  for (const game of GAMES) {
-    for (const name of ['makerom', 'boot', 'dmadata']) {
-      const file = romBuilder.fileByNameRequired(`${game}/${name}`);
-      if (file.vaddr === undefined || file.paddr !== NATIVE_AUDIO_PHYSICAL_BASE[game] + file.vaddr)
-        throw new Error(`Fixed boot/DMA file moved: ${game}/${name}`);
-    }
-  }
-  if (!process.env.OOTMM_DISABLE_ANIMATION_DEDUPE) {
-    const animations = await applyAnimationStorageDedupe(romBuilder, patchfile);
-    if (animations)
-      monitor.log(`Pack: Address-preserving animation dedupe saved ${animations.savedBytes.toLocaleString()} bytes (${animations.tableBytes} bytes of map, ${animations.ranges.join('/')} ranges)`);
-  }
-  applyWholeFileDedupe(romBuilder);
+  await prepareStorage(romBuilder, message => monitor.log(message));
 
   /* Build the final ROM */
   monitor.log("Pack: Finishing up ROM");

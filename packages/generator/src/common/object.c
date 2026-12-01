@@ -516,7 +516,7 @@ static u8 sNativeEnemyModel[EX_OBJECT_SLOTS_EXTENDED];
 static u32 sModelRooms[EX_OBJECT_SLOTS_EXTENDED];
 static u32 sModelPinUntil[EX_OBJECT_SLOTS_EXTENDED];
 static s8 sModelPreloadRoom = -1;
-static u32 sModelPreloadOomBits[(0x1000 + ARRAY_COUNT(kExtraObjectsTable) + ARRAY_COUNT(kCustomObjectsTable) + 31) / 32];
+static u32 sModelPreloadOomBits[(OBJECT_NATIVE_COUNT + ARRAY_COUNT(kExtraObjectsTable) + ARRAY_COUNT(kCustomObjectsTable) + 31) / 32];
 static s8 sModelPreloadOomRoom = -1;
 
 static int enemyModelOomIndex(u16 objectId)
@@ -525,7 +525,7 @@ static int enemyModelOomIndex(u16 objectId)
         return -1;
     if (objectId < 0x1000)
         return objectId;
-    return 0x1000 + (objectId & 0xfff) + ((objectId & 0x2000) ? ARRAY_COUNT(kExtraObjectsTable) : 0);
+    return OBJECT_NATIVE_COUNT + (objectId & 0xfff) + ((objectId & 0x2000) ? ARRAY_COUNT(kExtraObjectsTable) : 0);
 }
 
 void comboEnemyObjectPreloadBegin(s8 room)

@@ -1,3 +1,4 @@
+import { installOcarina, instrumentAudioSize, type OcarinaInstrument } from './ocarina-instrument';
 import type { RomBuilder } from '../rom-builder';
 import { bufReadU16BE, bufReadU32BE, bufWriteU32BE } from '../util/buffer';
 import type { PlayerVoiceAge, PlayerVoiceClip, PlayerVoicePair, PlayerVoiceSet } from './voice-input';
@@ -457,7 +458,8 @@ export function encodeVadpcm(
 
 /* voice.ts */
 const AUDIO_SAMPLE_RATE = 32000;
-const MAX_CUSTOM_VOICE_SAMPLE_RATE = 24000;
+// Both audio engines clamp playback ratios just below 4x.
+const MAX_CUSTOM_VOICE_SAMPLE_RATE = Math.floor(3.99996 * AUDIO_SAMPLE_RATE);
 const MIN_POOLED_VOICE_SAMPLE_RATE = 8000;
 const VOICE_ROM_SAFETY_MARGIN = 0x00020000;
 const OOT_HUMAN_VOICE_SAMPLE_BANK_ID = 7;
@@ -995,11 +997,7 @@ function encodeVoice(decoded: DecodedVoice, font: Uint8Array, sample: number, cl
     const bookPointer = bufReadU32BE(font, sample + 0x0c);
     if (!bookPointer) throw new Error(`Target for ${clipName} has no VADPCM predictor book`);
     const book = readVadpcmBook(font, bookPointer);
-    const targetRate = Math.min(
-        AUDIO_SAMPLE_RATE,
-        MAX_CUSTOM_VOICE_SAMPLE_RATE,
-        Math.max(1, Math.floor(decoded.sampleRate)),
-    );
+    const targetRate = preferredVoiceSampleRate(decoded);
     const samples = resampleToS16(decoded.samples, decoded.sampleRate, targetRate);
     const data = encodeVadpcm(samples, book);
     return {
@@ -1169,9 +1167,7 @@ function encodeVoiceToCapacity(
 
     const maxRateForCapacity = Math.floor(maxSamples * decoded.sampleRate / decoded.samples.length);
     const targetRate = Math.min(
-        AUDIO_SAMPLE_RATE,
-        MAX_CUSTOM_VOICE_SAMPLE_RATE,
-        Math.max(1, Math.floor(decoded.sampleRate)),
+        preferredVoiceSampleRate(decoded),
         maxRateForCapacity,
     );
 
@@ -2057,7 +2053,7 @@ function mappedVoiceEffects(
     return effects;
 }
 
-function ootPrivateVoiceSelector(
+function ootVoiceBankSources(
     context: FontContext,
     adultSet: PlayerVoiceSet | null,
     childSet: PlayerVoiceSet | null,
@@ -2069,6 +2065,7 @@ function ootPrivateVoiceSelector(
     if (!effects.size) return null;
 
     const selectors = new Set<number>();
+    const samples = new Set<number>();
     for (const effect of effects) {
         const effectOffset = context.sfxTable + effect * 8;
         if (effectOffset + 8 > context.font.length) continue;
@@ -2080,9 +2077,10 @@ function ootPrivateVoiceSelector(
         const selector = sampleSelector(context.font, sample);
         if (selector > 1) return null;
         selectors.add(selector);
+        samples.add(sample);
     }
     if (selectors.size !== 1) return null;
-    return [...selectors][0];
+    return { selector: [...selectors][0], samples };
 }
 
 function prepareOotVoiceBank(
@@ -2091,9 +2089,12 @@ function prepareOotVoiceBank(
     context: FontContext,
     adultSet: PlayerVoiceSet | null,
     childSet: PlayerVoiceSet | null,
+    instrument?: OcarinaInstrument,
 ) {
-    const selector = ootPrivateVoiceSelector(context, adultSet, childSet);
-    if (selector === null) return false;
+    const sources = ootVoiceBankSources(context, adultSet, childSet) ??
+        (instrument && !hasVoices(adultSet) && !hasVoices(childSet) ? { selector: 0, samples: new Set<number>() } : null);
+    if (!sources) return false;
+    const { selector, samples: sampleHeaders } = sources;
 
     const audioTable = builder.fileByNameRequired('oot/audio_table').data;
     const targetEntryOffset = OOT_HUMAN_VOICE_SAMPLE_BANK_ID * 0x10;
@@ -2104,12 +2105,15 @@ function prepareOotVoiceBank(
     if (sourceBankId === 0xff || sourceBankId >= 8) return false;
     const sourceBank = getSampleBank(builder, state, 'oot', context.bankTable, selector);
 
-    const sampleHeaders = new Set<number>();
-    walkFontSampleHeaders(context, sample => {
-        if (!sample || sample + 0x10 > context.font.length) return;
-        if (sampleSelector(context.font, sample) === selector) sampleHeaders.add(sample);
-    });
-    if (!sampleHeaders.size) return false;
+    const otherSelector = selector ^ 1;
+    const privateSelector = context.bankTable[0x0a + otherSelector] === 0xff ? otherSelector : selector;
+    if (privateSelector === selector) {
+        // Replacing an occupied selector requires relocating every sample that uses it.
+        walkFontSampleHeaders(context, sample => {
+            if (sample && sample + 0x10 <= context.font.length && sampleSelector(context.font, sample) === selector)
+                sampleHeaders.add(sample);
+        });
+    }
 
     type PrivateSample = {
         sample: number;
@@ -2120,7 +2124,7 @@ function prepareOotVoiceBank(
 
     const privateSamples: PrivateSample[] = [];
     const physicalOffsets = new Map<string, number>();
-    let compactSize = 0x10;
+    let compactSize = 0x10 + instrumentAudioSize(instrument);
 
     for (const sample of [...sampleHeaders].sort((a, b) => a - b)) {
         const size = readU24BE(context.font, sample + 1);
@@ -2153,6 +2157,7 @@ function prepareOotVoiceBank(
                 entry.compactAddr,
             );
         }
+        context.font[entry.sample] = (context.font[entry.sample] & ~0x0c) | (privateSelector << 2);
         bufWriteU32BE(context.font, entry.sample + 4, entry.compactAddr);
     }
 
@@ -2172,13 +2177,13 @@ function prepareOotVoiceBank(
         bankVrom,
         bankData.length,
     );
-    context.bankTable[0x0a + selector] = OOT_HUMAN_VOICE_SAMPLE_BANK_ID;
+    context.bankTable[0x0a + privateSelector] = OOT_HUMAN_VOICE_SAMPLE_BANK_ID;
 
     for (const key of [...state.sampleOrigins.keys()]) {
         if (key.startsWith('oot:')) state.sampleOrigins.delete(key);
     }
 
-    const bank = getSampleBank(builder, state, 'oot', context.bankTable, selector);
+    const bank = getSampleBank(builder, state, 'oot', context.bankTable, privateSelector);
     registerPrivateVoiceBank(
         state,
         bank,
@@ -2196,6 +2201,7 @@ function prepareMmVoiceBank(
     state: PatchState,
     context: FontContext,
     includeChild: boolean,
+    instrument?: OcarinaInstrument,
 ): MmAdultVoiceLayout {
     const adultEffectBase = mmAdultEffectBase(context);
     const childTargets = mmChildTargets(context);
@@ -2220,7 +2226,7 @@ function prepareMmVoiceBank(
     };
 
     const privateSamples: PrivateSample[] = [];
-    let compactSize = 0x10;
+    let compactSize = 0x10 + instrumentAudioSize(instrument);
     let privateSelector = -1;
 
     const seenAdultSamples = new Map<number, PrivateSample>();
@@ -2373,6 +2379,11 @@ function prepareMmVoiceBank(
     };
 }
 
+function voiceVariant(clips: PlayerVoiceClip[], index: number, slotCount: number) {
+    if (slotCount <= 1 || clips.length <= slotCount) return clips[index % clips.length];
+    return clips[Math.ceil(index * (clips.length - 1) / (slotCount - 1))];
+}
+
 async function patchMappedVoiceSet(
     builder: RomBuilder,
     state: PatchState,
@@ -2421,10 +2432,9 @@ async function patchMappedVoiceSet(
             continue;
         }
 
-        const selected = clips.slice(0, effects.length);
         for (let i = 0; i < effects.length; ++i) {
             const effect = effects[i];
-            const clip = selected[i % selected.length];
+            const clip = voiceVariant(clips, i, effects.length);
             const patched = await patchEffectInPlace(builder, state, game, context, effect, clip);
             patchedEffects.set(effect, patched);
         }
@@ -2445,6 +2455,8 @@ async function patchOrderedMappedVoiceSet(
     const patchedEffects = new Map<number, PatchedSample>();
     if (!set || !orderedGroups || !sequence) return patchedEffects;
 
+    const enemySequence = game === 'mm' ? builder.fileByName('enemy/audio/mm/sequence')?.data : undefined;
+    const targets = enemySequence ? [sequence, enemySequence.subarray(0, sequence.length)] : [sequence];
     const events = [...set.entries()].sort(([a], [b]) => a - b);
     for (const [event, clips] of events) {
         if (!clips.length) continue;
@@ -2468,10 +2480,12 @@ async function patchOrderedMappedVoiceSet(
                 selector: chunk.selector,
             });
         }
-        if (game === 'mm' && age === 'adult') {
-            patchMmAdultOrderedSequence(sequence, mmAdultEffectBase(context), event, chunks);
-        } else {
-            patchOrderedSequence(sequence, game, age, event, chunks);
+        for (const target of targets) {
+            if (game === 'mm' && age === 'adult') {
+                patchMmAdultOrderedSequence(target, mmAdultEffectBase(context), event, chunks);
+            } else {
+                patchOrderedSequence(target, game, age, event, chunks);
+            }
         }
     }
     return patchedEffects;
@@ -2479,7 +2493,6 @@ async function patchOrderedMappedVoiceSet(
 
 function preferredVoiceSampleRate(decoded: DecodedVoice) {
     return Math.min(
-        AUDIO_SAMPLE_RATE,
         MAX_CUSTOM_VOICE_SAMPLE_RATE,
         Math.max(1, Math.floor(decoded.sampleRate)),
     );
@@ -2615,10 +2628,9 @@ async function collectIndependentVoiceDemands(
             const effects = spec.targets.get(event);
             if (!effects || !clips.length) continue;
             if (spec.orderedGroups?.get(event) && spec.sequence) continue;
-            const selected = clips.slice(0, effects.length);
             for (let i = 0; i < effects.length; ++i) {
                 const effect = effects[i];
-                const clip = selected[i % selected.length];
+                const clip = voiceVariant(clips, i, effects.length);
                 const region = effectSampleRegion(builder, state, spec.game, spec.context, effect);
                 const key = physicalSampleKey(region.sampleBank, region.sampleAddr, region.capacity);
                 if (orderedKeys.has(key) || demands.has(key)) continue;
@@ -2815,14 +2827,16 @@ async function chooseGlobalVoiceSampleRate(
     const orderedDemands = await collectOrderedVoiceDemands(builder, state, specs);
     const independentDemands = await collectIndependentVoiceDemands(builder, state, specs);
     const check = (rate: number) => globalVoiceRateCheck(state, orderedDemands, independentDemands, rate);
-    const top = MAX_CUSTOM_VOICE_SAMPLE_RATE;
+    let top = MIN_POOLED_VOICE_SAMPLE_RATE;
+    for (const demand of orderedDemands) top = Math.max(top, preferredVoiceSampleRate(demand.decoded));
+    for (const demand of independentDemands.values()) top = Math.max(top, preferredVoiceSampleRate(demand.decoded));
     const step = 250;
     if (check(top).ok) return top;
 
-    for (let coarse = top - step; coarse >= MIN_POOLED_VOICE_SAMPLE_RATE; coarse -= step) {
+    for (let upper = top - 1; upper >= MIN_POOLED_VOICE_SAMPLE_RATE; upper -= step) {
+        const coarse = Math.max(MIN_POOLED_VOICE_SAMPLE_RATE, upper - step + 1);
         const coarseCheck = check(coarse);
         if (!coarseCheck.ok) continue;
-        const upper = Math.min(top, coarse + step - 1);
         for (let exact = upper; exact > coarse; --exact) {
             if (check(exact).ok) return exact;
         }
@@ -2940,6 +2954,42 @@ function registerMappedVoiceSetStorage(
     }
 }
 
+function patchPlayableOcarina(builder: RomBuilder, game: 'oot' | 'mm', context: FontContext, instrument: OcarinaInstrument) {
+    const id = game === 'oot' ? OOT_HUMAN_VOICE_SAMPLE_BANK_ID : MM_HUMAN_VOICE_SAMPLE_BANK_ID;
+    const selector = context.bankTable.subarray(10, 12).indexOf(id);
+    if (selector < 0) throw new Error(`Insufficient private sample-bank space for the ${game} ocarina`);
+    let program = 0;
+    while (program < context.bankTable[12] && bufReadU32BE(context.font, 8 + program * 4)) ++program;
+    if (program >= Math.min(context.bankTable[12], 126)) throw new Error('No free playable ocarina program');
+    const samples = builder.fileByNameRequired(`custom/${game}_human_voice_bank`).data;
+    const font = installOcarina(context.font, samples, selector, program, instrument);
+    const oldSize = context.font.length;
+    const oldAddress = bufReadU32BE(context.bankTable, 0);
+    const vrom = builder.addFile({ game: 'custom', name: `custom/${game}_ocarina_font`, type: 'uncompressed', data: font })!;
+    bufWriteU32BE(context.bankTable, 0, vrom);
+    bufWriteU32BE(context.bankTable, 4, font.length);
+    context.font = font;
+    const hybrid = builder.fileByName('mm/bank_0_oot_adult_voice');
+    if (game === 'mm' && hybrid?.vaddr === oldAddress) builder.removeFile('mm/bank_0_oot_adult_voice');
+    // Cross-game enemy audio loads both games' font 0 into the host's permanent pool.
+    const growth = alignUp(font.length, 16) - alignUp(oldSize, 16);
+    for (const host of ['oot', 'mm'] as const) {
+        if (host !== game && !builder.fileByName(`enemy/audio/${host}/sequence`)) continue;
+        const heap = host === 'mm' ? 0x13b644 : 0x8010a1b4 - 0x800110a0;
+        const code = builder.fileByNameRequired(host + '/code').data;
+        if (bufReadU32BE(code, heap + 4) + growth >= bufReadU32BE(code, heap))
+            throw new Error(`Custom ocarina exhausts the ${host} audio heap`);
+        for (const field of [4, 8]) bufWriteU32BE(code, heap + field, bufReadU32BE(code, heap + field) + growth);
+    }
+    const sequences = [getSequence0(builder, game), builder.fileByName(`enemy/audio/${game}/sequence`)?.data];
+    const table = game === 'oot' ? 0x5f30 : 0xb1ce;
+    for (const sequence of sequences) {
+        if (!sequence) continue;
+        if (sequence[table] !== 0x34 || sequence[table + 1] !== 0x55) throw new Error(`Unrecognized ${game} ocarina program table`);
+        sequence[table] = program;
+    }
+}
+
 export async function patchPlayerVoices(
     builder: RomBuilder,
     ootVoices: PlayerVoicePair,
@@ -2950,7 +3000,7 @@ export async function patchPlayerVoices(
     const hasMmAdult = hasVoices(mmVoices.adult);
     const hasMmChild = hasVoices(mmVoices.child);
 
-    if (!hasOotAdult && !hasOotChild && !hasMmAdult && !hasMmChild) return false;
+    if (!hasOotAdult && !hasOotChild && !hasMmAdult && !hasMmChild && !ootVoices.ocarina && !mmVoices.ocarina) return false;
 
     const projectedHeadroom = await builder.projectedHeadroom();
     const extraStorageBudget = Math.max(0, projectedHeadroom - VOICE_ROM_SAFETY_MARGIN);
@@ -2966,20 +3016,30 @@ export async function patchPlayerVoices(
         globalRateCap: MAX_CUSTOM_VOICE_SAMPLE_RATE,
     };
 
-    const ootContext = hasOotAdult || hasOotChild ? getFont0(builder, 'oot') : null;
+    const ootContext = hasOotAdult || hasOotChild || ootVoices.ocarina ? getFont0(builder, 'oot') : null;
     const ootSequence = ootContext ? getSequence0(builder, 'oot') : null;
     if (ootContext) {
-        prepareOotVoiceBank(builder, state, ootContext, ootVoices.adult, ootVoices.child);
+        prepareOotVoiceBank(builder, state, ootContext, ootVoices.adult, ootVoices.child, ootVoices.ocarina);
+        if (ootVoices.ocarina) patchPlayableOcarina(builder, 'oot', ootContext, ootVoices.ocarina);
     }
 
-    const needsMmVoiceBank = hasMmAdult || hasMmChild || hasOotAdult;
+    const needsMmVoiceBank = hasMmAdult || hasMmChild || hasOotAdult || !!mmVoices.ocarina;
     const mmContext = needsMmVoiceBank ? getFont0(builder, 'mm') : null;
     const mmSequence = mmContext ? getSequence0(builder, 'mm') : null;
 
     let mmAdultLayout: MmAdultVoiceLayout | null = null;
     if (needsMmVoiceBank) {
         if (!mmContext) throw new Error('MM Soundfont 0 is unavailable for Human voice isolation');
-        mmAdultLayout = prepareMmVoiceBank(builder, state, mmContext, hasMmChild);
+        mmAdultLayout = prepareMmVoiceBank(builder, state, mmContext, hasMmChild, mmVoices.ocarina);
+        if (mmVoices.ocarina) patchPlayableOcarina(builder, 'mm', mmContext, mmVoices.ocarina);
+    }
+
+    // Redirecting soundfont samples can change which native audio files still deduplicate.
+    // Measure the resulting layout, excluding the private banks already charged by the allocator.
+    if (state.privateVoiceBanks.size) {
+        const bankFiles = new Set([...state.privateVoiceBanks.values()].map(bank => bank.fileName));
+        const headroom = await builder.projectedHeadroom(bankFiles);
+        state.extraStorageBudget = Math.min(state.extraStorageBudget, Math.max(0, headroom - VOICE_ROM_SAFETY_MARGIN));
     }
 
     const resolvedMmChildTargets =

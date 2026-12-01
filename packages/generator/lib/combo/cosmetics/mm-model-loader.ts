@@ -1,5 +1,5 @@
 import { bufReadU32BE, bufWriteU32BE } from '../util/buffer';
-import { OOT_LINK_ADULT_OFFSETS, OOT_LINK_CHILD_OFFSETS } from './player-model';
+import { firstPersonArmParts, OOT_LINK_ADULT_OFFSETS, OOT_LINK_CHILD_OFFSETS } from './player-model';
 import { ObjectEditor } from '../custom/object-editor';
 import { PlayerModelGraphCompactor } from './player-model';
 import { crossGamePieceDefaultLimb, isCrossGamePlayerPiece } from './player-model';
@@ -38,6 +38,10 @@ export type MmModelCompactionInfo = {
 };
 
 export type PreparedMmModel = {
+  customFirstPerson?: boolean;
+  firstPersonForearm?: number;
+  leftForearm?: number;
+  leftHand?: number;
   data: Uint8Array;
   compaction?: MmModelCompactionInfo;
 };
@@ -1083,6 +1087,9 @@ function buildMmCompactionAttempt(
     sourceTargets.set(name, target);
   }
 
+  for (const part of [prepared.firstPersonForearm, prepared.leftForearm, prepared.leftHand]) {
+    if (part) graph.addDisplayListRoot(part, { preserveGeometry: true, preserveTextureDimensions: true, preserveCi8: true });
+  }
   const packed = graph.build(LUT_END);
   const packedTailEnd = alignMm16(LUT_END + packed.data.length);
   const skeletonStart = expressionLayout.skeletonStart ?? packedTailEnd;
@@ -1167,6 +1174,9 @@ function buildMmCompactionAttempt(
   return {
     model: {
       data: output,
+      leftForearm: prepared.leftForearm ? packed.mapAddress(prepared.leftForearm) : 0,
+      leftHand: prepared.leftHand ? packed.mapAddress(prepared.leftHand) : 0,
+      firstPersonForearm: prepared.firstPersonForearm ? packed.mapAddress(prepared.firstPersonForearm) : 0,
       compaction: {
         originalSize: prepared.data.length,
         usedSize,
@@ -1237,6 +1247,7 @@ export function compactMmPlayerModel(
   };
 
   const preserve = new Set(preserveEquipmentPieces);
+  if (prepared.customFirstPerson) preserve.add('FPS.Forearm.R');
 
   const vanillaEquipment = mmVanillaEquipmentPieces()
     .filter((name) => !preserve.has(name));
@@ -1476,6 +1487,10 @@ export function prepareMmModel(
     throw new Error(`MM ${age} model is too small`);
   }
 
+  const manifest = processed ? undefined : stockManifest ?? parseManifest(data);
+  const fps = firstPersonArmParts(data, crossGame ? 'oot' : 'mm', age, processed,
+    name => manifest?.entries.get(name));
+
   if (processed && crossGame) {
     data = convertProcessedOotToMm(
       data,
@@ -1485,7 +1500,7 @@ export function prepareMmModel(
       skeletonTemplate,
     );
   } else if (!processed) {
-    const manifest = stockManifest ?? parseManifest(data);
+    const rawManifest = manifest!;
     const newPipeline = scan(data, 'riggedmesh') !== -1;
     const pieces = new Map<string, number>();
     const missing: string[] = [];
@@ -1497,7 +1512,7 @@ export function prepareMmModel(
         continue;
       }
 
-      const pointer = resolveManifestPiece(manifest.entries, name, newPipeline);
+      const pointer = resolveManifestPiece(rawManifest.entries, name, newPipeline);
 
       if (pointer === null) {
         missing.push(name);
@@ -1517,7 +1532,7 @@ export function prepareMmModel(
     }
 
     if (missing.length > 0) {
-      const editor = new ObjectEditor(0x06, manifest.start);
+      const editor = new ObjectEditor(0x06, rawManifest.start);
       editor.loadSegment(0x06, vanilla);
 
       for (const name of missing) {
@@ -1525,7 +1540,7 @@ export function prepareMmModel(
       }
 
       const copied = editor.build();
-      data = insertData(data, manifest.start, copied.data);
+      data = insertData(data, rawManifest.start, copied.data);
 
       for (let i = 0; i < missing.length; ++i) {
         pieces.set(missing[i], copied.offsets[i]);
@@ -1576,11 +1591,19 @@ export function prepareMmModel(
     data[hierarchyOffset + 8] = 0x12;
   }
 
+  let firstPersonForearm = 0;
+  if (!stockManifest) {
+    const target = (lut: number) => bufReadU32BE(data, (lut & 0xffffff) + 4);
+    const d = MM_LINK_OFFSETS;
+    writeBranch(data, d.LUT_DL_FPS_RIGHT_ARM & 0xffffff, fps.combined || fps.hand || target(d.LUT_DL_RFIST));
+    if (!fps.combined) firstPersonForearm = fps.forearm || target(d.LUT_DL_RFOREARM);
+  }
   patchBadPlayerRenderModes(data);
+  const parts = { customFirstPerson: !stockManifest, firstPersonForearm, leftHand: fps.leftHand, leftForearm: fps.leftForearm };
 
   if (data.length > vanilla.length) {
     return {
-      data,
+      data, ...parts,
     };
   }
 
@@ -1589,11 +1612,11 @@ export function prepareMmModel(
   output.set(data);
 
   return {
-    data: output,
+    data: output, ...parts,
   };
 }
 
-function tableWrites() {
+function tableWrites(model?: PreparedMmModel) {
   const d = MM_LINK_OFFSETS;
   const writes = new Map<number, number>();
   const w32 = (address: number, value: number) => writes.set(address, value);
@@ -1619,8 +1642,8 @@ function tableWrites() {
   w32a(0x801c023c, [d.LUT_DL_RHAND_OCARINA_TIME, d.LUT_DL_RHAND_OCARINA_TIME]);
   w32a(0x801c0264, [d.LUT_DL_RFIST_HOOKSHOT, d.LUT_DL_RFIST_HOOKSHOT]);
   w32a(0x801c028c, [d.LUT_DL_LHAND_BOTTLE, d.LUT_DL_LHAND_BOTTLE]);
-  w32(0x801c02a4, d.LUT_DL_DF_COMMAND);
-  w32(0x801c02b8, d.LUT_DL_LFIST);
+  w32(0x801c02a4, model?.leftForearm || d.LUT_DL_DF_COMMAND);
+  w32(0x801c02b8, model?.leftHand || d.LUT_DL_LFIST);
   w32(0x801c02cc, d.LUT_DL_RSHOULDER);
   w32(0x801c02e0, d.LUT_DL_FPS_RARM_BOW);
   w32(0x801c02f4, d.LUT_DL_FPS_RARM_HOOKSHOT);
@@ -1662,15 +1685,15 @@ function patchSnapshotU32(data: Uint8Array, address: number, value: number) {
   throw new Error(`MM child model table address not found: 0x${address.toString(16)}`);
 }
 
-export function patchMmChildModelTables(snapshot: Uint8Array, code: Uint8Array) {
-  for (const [address, value] of tableWrites()) {
+export function patchMmChildModelTables(snapshot: Uint8Array, code: Uint8Array, model?: PreparedMmModel) {
+  for (const [address, value] of tableWrites(model)) {
     patchSnapshotU32(snapshot, address, value);
     patchMmCodeU32(code, address, value);
   }
 }
 
-export function patchMmAdultModelTables(data: Uint8Array) {
-  const writes = tableWrites();
+export function patchMmAdultModelTables(data: Uint8Array, model?: PreparedMmModel) {
+  const writes = tableWrites(model);
 
   for (let offset = 0; offset + 0x0c <= data.length; offset += 0x0c) {
     const op = bufReadU32BE(data, offset);

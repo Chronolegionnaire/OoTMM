@@ -60,13 +60,12 @@ static s32 PlayerVoice_PointerTableEquals(const u8* a, const u8* b)
     return 1;
 }
 
-static void PlayerVoice_UpdateHumanAgeRouting(Player* player)
+static void PlayerVoice_UpdateHumanAgeRouting(void)
 {
     u8* seqData;
     u8* dst;
     const u8* src;
-    if (!player || player->transformation != MM_PLAYER_FORM_HUMAN)
-        return;
+    /* Human Dark Link can also be audible while Link is transformed. */
 
     seqData = PlayerVoice_GetSfxSequenceData();
     if (!seqData)
@@ -340,7 +339,7 @@ void Player_UpdateWrapper(Player* this, PlayState* play)
         if (this->invincibilityTimer > -30)
             this->invincibilityTimer = -30;
     }
-    PlayerVoice_UpdateHumanAgeRouting(this);
+    PlayerVoice_UpdateHumanAgeRouting();
     if (this->transformation == MM_PLAYER_FORM_HUMAN)
     {
         MmShieldId shield = MmShield_GetEquipped();
@@ -1868,6 +1867,10 @@ static int Player_IsUsingCustomSlingshot(Player* player)
 static u8 sCustomPlayerModels[2] __attribute__((section(".data"))) = { 0, 0 };
 EXPORT_SYMBOL(MM_CUSTOM_PLAYER_MODELS, sCustomPlayerModels);
 
+static u32 sFirstPersonForearms[2] __attribute__((section(".data"))) = { 0, 0 };
+EXPORT_SYMBOL(MM_CHILD_FPS_FOREARM, sFirstPersonForearms[0]);
+EXPORT_SYMBOL(MM_ADULT_FPS_FOREARM, sFirstPersonForearms[1]);
+
 static void* Player_CustomSlingshotFirstPerson(s32 limbIndex)
 {
     void* slingshotObj;
@@ -2183,7 +2186,12 @@ int Player_OverrideLimbWrapper(PlayState* play, s32 limbIndex, Gfx** dList, Vec3
         }
     }
 
-    return sPlayerOverrideLimb(play, limbIndex, dList, pos, rot, unk);
+    s32 result = sPlayerOverrideLimb(play, limbIndex, dList, pos, rot, unk);
+    if (sPlayerOverrideLimb == Player_OverrideLimbDrawGameplayFirstPerson &&
+        player->transformation == MM_PLAYER_FORM_HUMAN && player->unk_AA5 == 3 &&
+        limbIndex == PLAYER_LIMB_RIGHT_FOREARM)
+        *dList = (Gfx*)sFirstPersonForearms[!!comboIsLinkAdult()];
+    return result;
 }
 
 static void DrawExtendedMask(PlayState* play, s32 customMask)

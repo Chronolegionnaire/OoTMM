@@ -642,6 +642,8 @@ void Player_AfterSetEquipmentData(PlayState* play)
 #define DLIST_ADULT_RHAND_CLOSED    DLIST_INDIRECT(0x800f77b8)
 #define DLIST_ADULT_RHAND_OPEN      DLIST_INDIRECT(0x800f7918)
 #define DLIST_CHILD_STRING          DLIST_INDIRECT(0x800f7c14)
+#define CHILD_HAS_FPS_ARM (DLIST_INDIRECT(0x800f7a0c) == 0x060053a0)
+#define CHILD_FPS_GRIP (CHILD_HAS_FPS_ARM ? 0x060051d8 : DLIST_CHILD_RHAND_CLOSED)
 #define DLIST_ADULT_STRING          DLIST_INDIRECT(0x800f7c04)
 
 static void* Player_CustomEquipmentDlist(u32 handDlist, s32 includeHand, void* eqData, u32 eqDlist)
@@ -1043,7 +1045,7 @@ int Player_OverrideLimbDrawPauseWrapper(PlayState* play, s32 limbIndex, Gfx** dL
 
 int Player_OverrideLimbDrawGameplayFirstPersonWrapper(PlayState* play, s32 limbIndex, Gfx** dList, Vec3f* pos, Vec3s* rot, Player* player)
 {
-    if (!(gSave.age == AGE_CHILD && limbIndex == PLAYER_LIMB_R_FOREARM && player->heldItemAction != 15 && play->sceneId != SCE_OOT_SHOOTING_GALLERY))
+    if (!(gSave.age == AGE_CHILD && limbIndex == PLAYER_LIMB_R_FOREARM && !CHILD_HAS_FPS_ARM && player->heldItemAction != 15 && play->sceneId != SCE_OOT_SHOOTING_GALLERY))
     {
         /* Forward */
         if (Player_OverrideLimbDrawGameplayFirstPerson(play, limbIndex, dList, pos, rot, player))
@@ -1056,7 +1058,7 @@ int Player_OverrideLimbDrawGameplayFirstPersonWrapper(PlayState* play, s32 limbI
 
     /* Handle child bow */
     if (gSave.age == AGE_CHILD && limbIndex == PLAYER_LIMB_R_HAND && (player->rightHandType == PLAYER_MODELTYPE_RH_BOW_SLINGSHOT || player->rightHandType == PLAYER_MODELTYPE_RH_BOW_SLINGSHOT_2) && player->heldItemAction != 15 && play->sceneId != SCE_OOT_SHOOTING_GALLERY)
-        *dList = Player_CustomHandEq(DLIST_CHILD_RHAND_CLOSED, comboGetObject(CUSTOM_OBJECT_ID_EQ_BOW), CUSTOM_OBJECT_EQ_BOW_0);
+        *dList = Player_CustomHandEq(CHILD_FPS_GRIP, comboGetObject(CUSTOM_OBJECT_ID_EQ_BOW), CUSTOM_OBJECT_EQ_BOW_0);
 
     return 0;
 }
@@ -1085,7 +1087,7 @@ void Player_DrawFlexLod(PlayState* play, void** skeleton, Vec3s* jointTable, s32
             gDlistHookshotEnd = Player_CustomEq(hookshotObj, CUSTOM_OBJECT_EQ_HOOKSHOT_0);
             gDlistHookshotChain = Player_CustomEq(hookshotObj, CUSTOM_OBJECT_EQ_HOOKSHOT_1);
             gDlistHookshotReticle = Player_CustomEq(hookshotObj, CUSTOM_OBJECT_EQ_HOOKSHOT_2);
-            gDlistHookshotBodyFP = Player_CustomHandEq(DLIST_CHILD_RHAND_CLOSED, hookshotObj, CUSTOM_OBJECT_EQ_HOOKSHOT_3);
+            gDlistHookshotBodyFP = Player_CustomHandEq(CHILD_FPS_GRIP, hookshotObj, CUSTOM_OBJECT_EQ_HOOKSHOT_3);
             gDlistHookshotBodyTP = Player_CustomHandEq(DLIST_CHILD_RHAND_CLOSED, hookshotObj, CUSTOM_OBJECT_EQ_HOOKSHOT_4);
         }
         else

@@ -154,6 +154,56 @@ export const OOT_LINK_ADULT_OFFSETS = {
   HIERARCHY: 0x06005380,
 };
 
+export function firstPersonArmParts(data: Uint8Array, game: 'oot' | 'mm', age: 'child' | 'adult',
+  processed: boolean, manifestOffset: (name: string) => number | undefined) {
+  const split = game === 'oot' && age === 'adult';
+  function part(name: string, lut: number) {
+    if (processed && data[lut & 0xffffff] !== 0xde) return 0;
+    const offset = processed ? bufReadU32BE(data, (lut & 0xffffff) + 4) - 0x06000000 : manifestOffset(name);
+    if (offset === undefined || offset < 0x5800 || offset + 8 > data.length || data[offset] === 0xdf)
+      return 0;
+    return 0x06000000 + offset;
+  }
+  const arm = part('FPS.Forearm.R', split ? OOT_LINK_ADULT_OFFSETS.LUT_DL_FPS_RFOREARM :
+    game === 'mm' ? 0x06005218 : OOT_LINK_CHILD_OFFSETS.LUT_DL_FPS_RIGHT_ARM);
+  return {
+    combined: split ? 0 : arm,
+    forearm: split ? arm : 0,
+    hand: split ? part('FPS.Hand.R', OOT_LINK_ADULT_OFFSETS.LUT_DL_FPS_RHAND) : 0,
+    leftForearm: split ? part('FPS.Forearm.L', OOT_LINK_ADULT_OFFSETS.LUT_DL_FPS_LFOREARM) : 0,
+    leftHand: split ? part('FPS.Hand.L', OOT_LINK_ADULT_OFFSETS.LUT_DL_FPS_LHAND) : 0,
+  };
+}
+
+export function ootPartMaterial(data: Uint8Array, root: number): number[] {
+  let texture = false;
+  let paletteMode = false;
+  let cycleType = false;
+  let combiner = 0;
+  let format = -1;
+  for (let p = root & 0xffffff; p + 8 <= data.length; p += 8) {
+    const w = bufReadU32BE(data, p);
+    const v = bufReadU32BE(data, p + 4);
+    const op = w >>> 24;
+    if (op === 0xdf || (op === 0xde && v !== 0x0c000000)) return [];
+    if (op === 0xd7) texture = true;
+    if (w === 0xe3001001 || op === 0xef) paletteMode = true;
+    if (w === 0xe3000a01 || op === 0xef) cycleType = true;
+    if (op === 0xfc) combiner = w;
+    if (op === 0xf5 && ((v >>> 24) & 7) === 0) format = (w >>> 21) & 7;
+    if (op !== 1 && op !== 5 && op !== 6 && op !== 7) continue;
+    if (format < 0) return [];
+    const setup: number[] = [];
+    if (!paletteMode && format !== 2) setup.push(0xe3001001, 0); // direct-color texture
+    if (!texture) setup.push(0xd7000002, 0xffffffff);
+    if (!combiner) setup.push(0xfc1219ff, 0xfffffe38); // TEXEL0 * SHADE, pass through
+    if (!cycleType && (!combiner || combiner === 0xfc127e03 || combiner === 0xfc127e05))
+      setup.push(0xe3000a01, 0x00100000); // second cycle modulates COMBINED
+    return setup.length ? [0xe7000000, 0, ...setup] : [];
+  }
+  return [];
+}
+
 function patchPtrHi(file: Uint8Array, offset: number, value: number) {
   bufWriteU16BE(file, offset, value >>> 16);
 }
@@ -170,7 +220,7 @@ function patchPtr(file: Uint8Array, offset: number, value: number) {
   bufWriteU32BE(file, offset, value);
 }
 
-export function enableModelOotLinkChild(builder: RomBuilder, dfAddr: number) {
+export function enableModelOotLinkChild(builder: RomBuilder, dfAddr: number, hasSlingshotArm: boolean) {
   dfAddr |= 0x06000000;
   let base: number;
 
@@ -259,8 +309,8 @@ export function enableModelOotLinkChild(builder: RomBuilder, dfAddr: number) {
   patchPtr(fileCode.data, base + 0x0230, 0x00000000);
   patchPtr(fileCode.data, base + 0x0238, 0x00000000);
   patchPtr(fileCode.data, base + 0x0240, OOT_LINK_CHILD_OFFSETS.LUT_DL_RSHOULDER);
-  patchPtr(fileCode.data, base + 0x0248, 0x00000000);
-  patchPtr(fileCode.data, base + 0x0250, OOT_LINK_CHILD_OFFSETS.LUT_DL_FPS_RARM_SLINGSHOT);
+  patchPtr(fileCode.data, base + 0x0248, hasSlingshotArm ? 0 : OOT_LINK_CHILD_OFFSETS.LUT_DL_RFOREARM);
+  patchPtr(fileCode.data, base + 0x0250, hasSlingshotArm ? OOT_LINK_CHILD_OFFSETS.LUT_DL_FPS_RARM_SLINGSHOT : OOT_LINK_CHILD_OFFSETS.LUT_DL_RFIST_SLINGSHOT);
 
   base = 0xe6b2c;
   patchPtr(fileCode.data, base + 0x0000, OOT_LINK_CHILD_OFFSETS.LUT_DL_BOTTLE);
@@ -303,7 +353,7 @@ export function enableModelOotLinkChild(builder: RomBuilder, dfAddr: number) {
   patchPtr(fileCode.data, 0xe65a4, OOT_LINK_CHILD_OFFSETS.HIERARCHY);
 }
 
-export function enableModelOotLinkAdult(builder: RomBuilder, dfAddr: number) {
+export function enableModelOotLinkAdult(builder: RomBuilder, dfAddr: number, combinedArm = false) {
   dfAddr |= 0x06000000;
   let base: number;
 
@@ -385,7 +435,7 @@ export function enableModelOotLinkAdult(builder: RomBuilder, dfAddr: number) {
   patchPtr(fileCode.data, base + 0x0230, OOT_LINK_ADULT_OFFSETS.LUT_DL_FPS_LFOREARM);
   patchPtr(fileCode.data, base + 0x0238, OOT_LINK_ADULT_OFFSETS.LUT_DL_FPS_LHAND);
   patchPtr(fileCode.data, base + 0x0240, OOT_LINK_ADULT_OFFSETS.LUT_DL_RSHOULDER);
-  patchPtr(fileCode.data, base + 0x0248, OOT_LINK_ADULT_OFFSETS.LUT_DL_FPS_RFOREARM);
+  patchPtr(fileCode.data, base + 0x0248, combinedArm ? 0 : OOT_LINK_ADULT_OFFSETS.LUT_DL_FPS_RFOREARM);
   patchPtr(fileCode.data, base + 0x0250, OOT_LINK_ADULT_OFFSETS.LUT_DL_FPS_RHAND_BOW);
 
   base = 0xe6a4c;
@@ -1048,7 +1098,7 @@ function unsigned16(value: number) {
     return value & 0xffff;
 }
 
-function findSkeleton(data: Uint8Array): Skeleton {
+export function findSkeleton(data: Uint8Array): Skeleton {
     for (let hierarchyOffset = 0; hierarchyOffset + 12 <= data.length; hierarchyOffset += 4) {
         const limbTableAddress = bufReadU32BE(data, hierarchyOffset);
         if ((limbTableAddress >>> 24) !== SEGMENT_MODEL) {
