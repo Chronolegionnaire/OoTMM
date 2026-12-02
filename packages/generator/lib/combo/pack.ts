@@ -290,6 +290,7 @@ export async function pack(args: PackArgs): Promise<PackOutput> {
     let unkId = 0;
     const sizes: [string, number][] = [];
     for (const file of builder.allFiles()) {
+      if (file.alias) continue;
       let size: number | null = null;
       let name: string;
       if (file.type === 'uncompressed') {

@@ -249,10 +249,33 @@ function canDeduplicateFile(file: RomFile): boolean {
 }
 
 export function applyWholeFileDedupe(builder: RomBuilder) {
+  const files = builder.allFiles().filter(canDeduplicateFile);
+  const contentKeys = new Map<RomFile, string>();
+  const rawFiles = new Map<string, RomFile[]>();
+  for (const file of files) {
+    const key = [file.data.length, hashBytes(file.data)].join(':');
+    contentKeys.set(file, key);
+    if (file.type === 'uncompressed' && file.data.length % 16 === 0) {
+      const candidates = rawFiles.get(key) ?? [];
+      candidates.push(file);
+      rawFiles.set(key, candidates);
+    }
+  }
+
   const canonicalFiles = new Map<string, RomFile>();
-  for (const file of builder.allFiles()) {
-    if (!canDeduplicateFile(file)) continue;
-    const key = [file.type, file.data.length, hashBytes(file.data)].join(':');
+  for (const file of files) {
+    const contentKey = contentKeys.get(file)!;
+    if (file.type === 'compressed') {
+      const raw = rawFiles.get(contentKey)?.find(candidate => bufEqual(candidate.data, file.data));
+      if (raw) {
+        file.alias = raw;
+        file.data = raw.data;
+        file.type = 'uncompressed';
+        continue;
+      }
+    }
+
+    const key = `${file.type}:${contentKey}`;
     const canonical = canonicalFiles.get(key);
     if (!canonical) {
       canonicalFiles.set(key, file);
