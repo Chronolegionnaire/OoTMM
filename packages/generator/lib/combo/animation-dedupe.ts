@@ -38,7 +38,12 @@ function addRange(ranges: Range[], logical: number, physical: number) {
     ranges.push({ logical, physical });
 }
 
-export function buildAnimationStorage(sources: readonly [Uint8Array, Uint8Array]): AnimationStorage {
+function buildAnimationStoragePass(
+  sources: readonly [Uint8Array, Uint8Array],
+  minMatch: number,
+  maxCandidates: number,
+  reverse: boolean,
+): AnimationStorage {
   const pool = new Uint8Array(sources[0].length + sources[1].length);
   const poolView = new DataView(pool.buffer);
   const anchors = new Map<number, number | number[]>();
@@ -51,7 +56,7 @@ export function buildAnimationStorage(sources: readonly [Uint8Array, Uint8Array]
       const prior = anchors.get(hash);
       if (prior === undefined) anchors.set(hash, nextAnchor);
       else if (typeof prior === 'number') anchors.set(hash, [prior, nextAnchor]);
-      else if (prior.length < MAX_CANDIDATES) prior.push(nextAnchor);
+      else if (prior.length < maxCandidates) prior.push(nextAnchor);
       else prior[prior.length - 1] = nextAnchor;
       nextAnchor += ANCHOR_STEP;
     }
@@ -64,18 +69,18 @@ export function buildAnimationStorage(sources: readonly [Uint8Array, Uint8Array]
     while (logical < source.length) {
       let best = -1;
       let bestLength = 0;
-      if (source.length - logical >= MIN_MATCH && ranges.length + 2 <= MAX_RANGES_PER_BANK) {
+      if (source.length - logical >= minMatch && ranges.length + 2 <= MAX_RANGES_PER_BANK) {
         const found = anchors.get(anchorHash(view, logical));
         if (found !== undefined) {
           const candidates = typeof found === 'number' ? [found] : found;
           for (const physical of candidates) {
             const limit = Math.min(source.length - logical, used - physical);
-            if (limit < MIN_MATCH || limit <= bestLength) continue;
+            if (limit < minMatch || limit <= bestLength) continue;
             let length = 0;
             while (length < limit && source[logical + length] === pool[physical + length])
               ++length;
             length &= ~1;
-            if (length >= MIN_MATCH && length > bestLength) {
+            if (length >= minMatch && length > bestLength) {
               best = physical;
               bestLength = length;
               if (length === ((source.length - logical) & ~1)) break;
@@ -101,7 +106,9 @@ export function buildAnimationStorage(sources: readonly [Uint8Array, Uint8Array]
     return { size: source.length, ranges };
   }
 
-  const banks: [Bank, Bank] = [buildBank(sources[0]), buildBank(sources[1])];
+  const first = buildBank(sources[reverse ? 1 : 0]);
+  const second = buildBank(sources[reverse ? 0 : 1]);
+  const banks: [Bank, Bank] = reverse ? [second, first] : [first, second];
   const tableSize = align16((banks[0].ranges.length + banks[1].ranges.length + 2) * 8);
   const data = new Uint8Array(tableSize + align16(used));
   const view = new DataView(data.buffer);
@@ -138,6 +145,20 @@ export function buildAnimationStorage(sources: readonly [Uint8Array, Uint8Array]
 
   const savedBytes = align16(sources[0].length) + align16(sources[1].length) - data.length - 16;
   return { data, banks, poolSize: used, tableSize, savedBytes };
+}
+
+export function buildAnimationStorage(sources: readonly [Uint8Array, Uint8Array]): AnimationStorage {
+  let best = buildAnimationStoragePass(sources, MIN_MATCH, MAX_CANDIDATES, false);
+  const alternatives = [
+    { minMatch: MIN_MATCH, maxCandidates: 32, reverse: false },
+    { minMatch: 128, maxCandidates: 32, reverse: false },
+    { minMatch: 128, maxCandidates: 32, reverse: true },
+  ];
+  for (const profile of alternatives) {
+    const candidate = buildAnimationStoragePass(sources, profile.minMatch, profile.maxCandidates, profile.reverse);
+    if (candidate.data.length < best.data.length) best = candidate;
+  }
+  return best;
 }
 
 export async function applyAnimationStorageDedupe(builder: RomBuilder, patch: Patchfile) {

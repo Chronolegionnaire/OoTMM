@@ -635,12 +635,14 @@ type StorageSpan = {
 type SampleBankStoragePool = {
     bank: SampleBankContext;
     spans: StorageSpan[];
+    virtual?: boolean;
 };
 
 type EffectSampleRegion = {
     effect: number;
     effectOffset: number;
     sample: number;
+    sampleKey: string;
     sampleBank: SampleBankContext;
     selector: number;
     sampleAddr: number;
@@ -660,6 +662,19 @@ type SampleOrigin = {
     capacity: number;
 };
 
+type VoiceStoragePayload = {
+    key: string;
+    size: number;
+    data?: Uint8Array;
+    hash?: string;
+};
+
+type PrivateVoiceSample = {
+    sample: number;
+    start: number;
+    end: number;
+};
+
 type PrivateVoiceBank = {
     key: string;
     fileName: string;
@@ -667,7 +682,19 @@ type PrivateVoiceBank = {
     bankId: number;
     baseSize: number;
     fixedBudgetCost: number;
-    usedEnd: number;
+    context: FontContext;
+    selector: number;
+    sourceData?: Uint8Array;
+    samples?: Map<number, PrivateVoiceSample>;
+    originalChunks: Map<string, VoiceStoragePayload>;
+    replacements: Map<number, EncodedVoice>;
+};
+
+type VoiceIdentityCache = {
+    decoded: Map<DecodedVoice, string>;
+    pcm: Map<string, Uint8Array[]>;
+    books: Map<FontContext, Map<number, string>>;
+    bookBytes: Map<string, Uint8Array[]>;
 };
 
 type PatchState = {
@@ -679,6 +706,9 @@ type PatchState = {
     privateVoiceBanks: Map<string, PrivateVoiceBank>;
     extraStorageBudget: number;
     globalRateCap: number;
+    trimmed?: Map<PlayerVoiceClip, DecodedVoice>;
+    identities?: VoiceIdentityCache;
+    plannedPrivateSizes?: Map<string, number>;
 };
 
 type VoiceSetStorageSpec = {
@@ -698,6 +728,7 @@ type NonOrderedReservationDemand = {
     clip: PlayerVoiceClip;
     decoded: DecodedVoice;
     fullSize: number;
+    aliases: { context: FontContext; region: EffectSampleRegion }[];
 };
 
 function asciiEquals(data: Uint8Array, offset: number, value: string) {
@@ -771,6 +802,62 @@ function hashBytes(data: Uint8Array) {
         b ^= b >>> 13;
     }
     return `${data.length.toString(16)}:${a.toString(16)}:${b.toString(16)}`;
+}
+
+function sameVoiceBytes(a: Uint8Array, b: Uint8Array) {
+    return a === b || (a.length === b.length && a.every((value, i) => value === b[i]));
+}
+
+function internVoiceBytes(buckets: Map<string, Uint8Array[]>, bytes: Uint8Array) {
+    const hash = hashBytes(bytes);
+    const matches = buckets.get(hash) ?? [];
+    const existing = matches.findIndex(value => sameVoiceBytes(value, bytes));
+    if (existing >= 0) return `${hash}:${existing}`;
+    buckets.set(hash, [...matches, bytes]);
+    return `${hash}:${matches.length}`;
+}
+
+function voiceIdentities(state: PatchState) {
+    return state.identities ??= {
+        decoded: new Map(), pcm: new Map(), books: new Map(), bookBytes: new Map(),
+    };
+}
+
+function decodedVoiceIdentity(state: PatchState, decoded: DecodedVoice) {
+    const cache = voiceIdentities(state);
+    let key = cache.decoded.get(decoded);
+    if (key === undefined) {
+        const pcm = new Uint8Array(decoded.samples.buffer, decoded.samples.byteOffset, decoded.samples.byteLength);
+        key = `${decoded.sampleRate}:${internVoiceBytes(cache.pcm, pcm)}`;
+        cache.decoded.set(decoded, key);
+    }
+    return key;
+}
+
+function voiceBookIdentity(state: PatchState, context: FontContext, sample: number) {
+    const cache = voiceIdentities(state);
+    let books = cache.books.get(context);
+    if (!books) cache.books.set(context, books = new Map());
+    const pointer = bufReadU32BE(context.font, sample + 0x0c);
+    let key = books.get(pointer);
+    if (key === undefined) {
+        const book = readVadpcmBook(context.font, pointer);
+        const bytes = new Uint8Array(context.font.subarray(pointer, pointer + 8 + book.data.byteLength));
+        key = internVoiceBytes(cache.bookBytes, bytes);
+        books.set(pointer, key);
+    }
+    return key;
+}
+
+function plannedVoicePayload(state: PatchState, context: FontContext, sample: number,
+    decoded: DecodedVoice, rate: number, start = 0, count?: number): VoiceStoragePayload {
+    if ((context.font[sample] >>> 4) !== 0)
+        throw new Error('Custom voice target is not a standard VADPCM sample');
+    const frames = count ?? Math.max(1, Math.floor(decoded.samples.length * rate / decoded.sampleRate));
+    return {
+        key: `encoded:${decodedVoiceIdentity(state, decoded)}:${voiceBookIdentity(state, context, sample)}:${rate}:${start}:${frames}`,
+        size: Math.ceil(frames / 16) * 9,
+    };
 }
 
 function clipKey(clip: PlayerVoiceClip) {
@@ -931,6 +1018,16 @@ async function decodeClip(state: PatchState, clip: PlayerVoiceClip): Promise<Dec
     return value;
 }
 
+async function decodeStorageClip(state: PatchState, clip: PlayerVoiceClip) {
+    const cache = state.trimmed ??= new Map();
+    let value = cache.get(clip);
+    if (!value) {
+        value = trimStorageSilence(await decodeClip(state, clip));
+        cache.set(clip, value);
+    }
+    return value;
+}
+
 function sinc(value: number) {
     if (Math.abs(value) < 1e-8) return 1;
     const x = Math.PI * value;
@@ -1048,8 +1145,11 @@ function registerPrivateVoiceBank(
     bankId: number,
     baseSize: number,
     fixedBudgetCost: number,
+    context: FontContext,
+    selector: number,
 ) {
     registerStorageSpan(state, bank, baseSize, bank.data.length);
+    state.storagePools.get(bank.key)!.virtual = true;
     state.privateVoiceBanks.set(bank.key, {
         key: bank.key,
         fileName,
@@ -1057,39 +1157,149 @@ function registerPrivateVoiceBank(
         bankId,
         baseSize,
         fixedBudgetCost,
-        usedEnd: baseSize,
+        context,
+        selector,
+        originalChunks: new Map(),
+        replacements: new Map(),
     });
 }
 
-function markPrivateVoiceBankUse(state: PatchState, key: string, start: number, size: number) {
-    const bank = state.privateVoiceBanks.get(key);
-    if (!bank) return;
-    bank.usedEnd = Math.max(bank.usedEnd, start + size);
+function privateVoiceHeaders(bank: PrivateVoiceBank) {
+    const samples = new Set<number>();
+    walkFontSampleHeaders(bank.context, sample => {
+        if (!sample) return;
+        if (sample + 0x10 > bank.context.font.length) throw new Error('Invalid private voice sample header');
+        if (sampleSelector(bank.context.font, sample) === bank.selector) samples.add(sample);
+    });
+    return samples;
+}
+
+function capturePrivateVoiceBanks(builder: RomBuilder, state: PatchState) {
+    for (const bank of state.privateVoiceBanks.values()) {
+        const data = builder.fileByNameRequired(bank.fileName).data;
+        if (bank.fixedBudgetCost !== bank.baseSize || bank.baseSize > data.length)
+            throw new Error('Unsupported private voice bank budget');
+        bank.sourceData = data.slice(0, bank.baseSize);
+        bank.samples = new Map();
+        for (const sample of privateVoiceHeaders(bank)) {
+            const start = bufReadU32BE(bank.context.font, sample + 4);
+            const size = readU24BE(bank.context.font, sample + 1);
+            if (!size || start + size > bank.sourceData.length)
+                throw new Error('Private voice sample extends past its original bank');
+            bank.samples.set(sample, { sample, start, end: start + size });
+        }
+    }
+}
+
+function originalVoicePayload(bank: PrivateVoiceBank, start: number, end: number): VoiceStoragePayload {
+    const range = `${start}:${end}`;
+    const cached = bank.originalChunks.get(range);
+    if (cached) return cached;
+    if (!bank.sourceData) throw new Error('Private voice samples were not captured');
+    const data = bank.sourceData.subarray(start, end);
+    const hash = hashBytes(data);
+    const same = [...bank.originalChunks.values()].find(value =>
+        value.hash === hash && value.data && sameVoiceBytes(value.data, data));
+    const payload = same ?? { key: `original:${range}`, size: data.length, data, hash };
+    bank.originalChunks.set(range, payload);
+    return payload;
+}
+
+function privateVoiceLayout(bank: PrivateVoiceBank, replacements: ReadonlyMap<number, VoiceStoragePayload>) {
+    if (!bank.samples) throw new Error('Private voice samples were not captured');
+    type Part = { payload: VoiceStoragePayload; headers: { sample: number; offset: number }[] };
+    const parts: Part[] = [];
+    const retained = [...bank.samples.values()].filter(sample => !replacements.has(sample.sample))
+        .sort((a, b) => a.start - b.start || a.end - b.end);
+    const ranges: { start: number; end: number; samples: PrivateVoiceSample[] }[] = [];
+    for (const sample of retained) {
+        const last = ranges[ranges.length - 1];
+        if (last && sample.start < last.end) {
+            last.end = Math.max(last.end, sample.end);
+            last.samples.push(sample);
+        } else ranges.push({ start: sample.start, end: sample.end, samples: [sample] });
+    }
+    for (const range of ranges) parts.push({
+        payload: originalVoicePayload(bank, range.start, range.end),
+        headers: range.samples.map(sample => ({ sample: sample.sample, offset: sample.start - range.start })),
+    });
+    for (const [sample, payload] of replacements) {
+        if (!bank.samples.has(sample)) throw new Error('Unknown private voice replacement header');
+        parts.push({ payload, headers: [{ sample, offset: 0 }] });
+    }
+
+    type Stored = { payload: VoiceStoragePayload; start: number };
+    const keys = new Map<string, Stored>();
+    const bytes = new Map<string, Stored[]>();
+    const stored: Stored[] = [];
+    const offsets = new Map<number, number>();
+    let end = 0x10;
+    for (const part of parts) {
+        const payload = part.payload;
+        let target = keys.get(payload.key);
+        if (target && (target.payload.size !== payload.size ||
+            target.payload.data && payload.data && !sameVoiceBytes(target.payload.data, payload.data)))
+            throw new Error('Conflicting shared voice sample identity');
+        if (!target && payload.data) {
+            payload.hash ??= hashBytes(payload.data);
+            target = bytes.get(payload.hash)?.find(value =>
+                value.payload.data && sameVoiceBytes(value.payload.data, payload.data!));
+        }
+        if (!target) {
+            target = { payload, start: end };
+            stored.push(target);
+            end += payload.size;
+            if (payload.data) {
+                const hash = payload.hash ??= hashBytes(payload.data);
+                const bucket = bytes.get(hash) ?? [];
+                bucket.push(target);
+                bytes.set(hash, bucket);
+            }
+        }
+        keys.set(payload.key, target);
+        for (const header of part.headers) offsets.set(header.sample, target.start + header.offset);
+    }
+    return { size: alignUp(end, MM_HUMAN_VOICE_FILE_ALIGNMENT), stored, offsets };
 }
 
 function finalizePrivateVoiceBanks(builder: RomBuilder, state: PatchState) {
+    const pending = [];
     let totalBudgetCost = 0;
-
     for (const bank of state.privateVoiceBanks.values()) {
-        const usedSize = alignUp(Math.max(bank.baseSize, bank.usedEnd), MM_HUMAN_VOICE_FILE_ALIGNMENT);
-        const file = builder.fileByNameRequired(bank.fileName);
-        if (usedSize > file.data.length) {
-            throw new Error(`${bank.fileName} voice-storage usage exceeded its reserved capacity`);
+        const headers = privateVoiceHeaders(bank);
+        if (!bank.samples || headers.size !== bank.samples.size || [...headers].some(sample => !bank.samples!.has(sample)))
+            throw new Error('Private voice sample consumers changed after planning');
+        const replacements = new Map<number, VoiceStoragePayload>();
+        const shared = new Map<EncodedVoice, VoiceStoragePayload>();
+        for (const [sample, encoded] of bank.replacements) {
+            let payload = shared.get(encoded);
+            if (!payload) {
+                payload = { key: `written:${sample}`, size: encoded.data.length, data: encoded.data };
+                shared.set(encoded, payload);
+            }
+            replacements.set(sample, payload);
         }
-
-        totalBudgetCost += bank.fixedBudgetCost + Math.max(0, usedSize - bank.baseSize);
-
-        if (usedSize !== file.data.length) {
-            builder.replaceFileData(bank.fileName, file.data.slice(0, usedSize));
-        }
-        bufWriteU32BE(bank.audioTable, bank.bankId * 0x10 + 4, usedSize);
+        const layout = privateVoiceLayout(bank, replacements);
+        const planned = state.plannedPrivateSizes?.get(bank.key);
+        if (planned !== undefined && layout.size > planned)
+            throw new Error('Compacted voice bank exceeded its planned storage');
+        totalBudgetCost += layout.size;
+        pending.push({ bank, layout });
     }
-
-    if (totalBudgetCost > state.extraStorageBudget) {
-        throw new Error(
-            `Internal voice-storage budget overflow: 0x${totalBudgetCost.toString(16)} > ` +
-            `0x${state.extraStorageBudget.toString(16)}`,
-        );
+    if (totalBudgetCost > state.extraStorageBudget) throw new Error(
+        `Internal voice-storage budget overflow: 0x${totalBudgetCost.toString(16)} > ` +
+        `0x${state.extraStorageBudget.toString(16)}`,
+    );
+    for (const { bank, layout } of pending) {
+        const data = new Uint8Array(layout.size);
+        for (const entry of layout.stored) {
+            if (!entry.payload.data || entry.payload.data.length !== entry.payload.size)
+                throw new Error('Missing compacted voice sample data');
+            data.set(entry.payload.data, entry.start);
+        }
+        for (const [sample, start] of layout.offsets) bufWriteU32BE(bank.context.font, sample + 4, start);
+        builder.replaceFileData(bank.fileName, data);
+        bufWriteU32BE(bank.audioTable, bank.bankId * 0x10 + 4, data.length);
     }
 }
 
@@ -1143,7 +1353,7 @@ function consumeStorageSpan(pool: SampleBankStoragePool, index: number, data: Ui
     const span = pool.spans[index];
     if (!span || data.length > storageSpanLength(span)) throw new Error('Voice storage allocator overflow');
     const sampleAddr = span.start;
-    pool.bank.data.set(data, sampleAddr);
+    if (!pool.virtual) pool.bank.data.set(data, sampleAddr);
     span.start += data.length;
     if (span.start === span.end) pool.spans.splice(index, 1);
     return sampleAddr;
@@ -1210,7 +1420,6 @@ function allocateVoiceStorage(
     }
 
     const sampleAddr = consumeStorageSpan(pool, spanIndex, encoded.data);
-    markPrivateVoiceBankUse(state, region.sampleBank.key, sampleAddr, encoded.data.length);
     return { encoded, sampleAddr };
 }
 
@@ -1370,7 +1579,7 @@ function consumeStorageAt(pool: SampleBankStoragePool, start: number, data: Uint
     for (let i = 0; i < pool.spans.length; ++i) {
         const span = pool.spans[i];
         if (start < span.start || end > span.end) continue;
-        pool.bank.data.set(data, start);
+        if (!pool.virtual) pool.bank.data.set(data, start);
         const replacement: StorageSpan[] = [];
         if (span.start < start) replacement.push({ start: span.start, end: start });
         if (end < span.end) replacement.push({ start: end, end: span.end });
@@ -1443,7 +1652,6 @@ function allocateOrderedVoiceStorage(
     const chunks: EncodedVoiceChunk[] = [];
     for (const item of pending) {
         const sampleAddr = consumeStorageAt(pool, item.candidate.span.start, item.encoded.data);
-        markPrivateVoiceBankUse(state, pool.bank.key, sampleAddr, item.encoded.data.length);
         const patched: PatchedSample = {
             clipKey: clipName,
             encoded: item.encoded,
@@ -1451,10 +1659,10 @@ function allocateOrderedVoiceStorage(
             selector: item.region.selector,
         };
         state.patchedSamples.set(
-            physicalSampleKey(item.region.sampleBank, item.region.sampleAddr, item.region.capacity),
+            item.region.sampleKey,
             patched,
         );
-        applyPatchedSampleMetadata(context, item.region, patched);
+        applyPatchedSampleMetadata(state, context, item.region, patched);
         chunks.push({
             effect: item.region.effect,
             encoded: item.encoded,
@@ -1487,6 +1695,7 @@ function physicalSampleKey(sampleBank: SampleBankContext, sampleAddr: number, ca
 }
 
 function applyPatchedSampleMetadata(
+    state: PatchState,
     context: FontContext,
     region: EffectSampleRegion,
     patched: PatchedSample,
@@ -1494,6 +1703,11 @@ function applyPatchedSampleMetadata(
     bufWriteU32BE(context.font, region.sample + 4, patched.sampleAddr);
     updateSampleMetadata(context.font, region.sample, patched.encoded);
     writeF32BE(context.font, region.effectOffset + 4, patched.encoded.tuning);
+    const bank = state.privateVoiceBanks.get(region.sampleBank.key);
+    if (bank) {
+        if (bank.context !== context) throw new Error('Unexpected private voice font consumer');
+        bank.replacements.set(region.sample, patched.encoded);
+    }
 }
 
 async function patchSampleRegion(
@@ -1504,14 +1718,14 @@ async function patchSampleRegion(
     region: EffectSampleRegion,
     clip: PlayerVoiceClip,
 ): Promise<PatchedSample> {
-    const key = physicalSampleKey(region.sampleBank, region.sampleAddr, region.capacity);
+    const key = region.sampleKey;
     const existing = state.patchedSamples.get(key);
     if (existing) {
-        applyPatchedSampleMetadata(context, region, existing);
+        applyPatchedSampleMetadata(state, context, region, existing);
         return existing;
     }
 
-    const decoded = trimStorageSilence(await decodeClip(state, clip));
+    const decoded = await decodeStorageClip(state, clip);
     const allocation = allocateVoiceStorage(state, region, decoded, context.font, clip.name);
     const patched: PatchedSample = {
         clipKey: clipKey(clip),
@@ -1520,7 +1734,7 @@ async function patchSampleRegion(
         selector: region.selector,
     };
     state.patchedSamples.set(key, patched);
-    applyPatchedSampleMetadata(context, region, patched);
+    applyPatchedSampleMetadata(state, context, region, patched);
     return patched;
 }
 
@@ -1545,6 +1759,7 @@ function effectSampleRegion(
         effect,
         effectOffset,
         sample,
+        sampleKey: `${game}:${sample}`,
         sampleBank,
         selector: origin.selector,
         sampleAddr,
@@ -1579,6 +1794,7 @@ function tryOrderedEffectSampleRegion(
         effect,
         effectOffset,
         sample,
+        sampleKey: `${game}:${sample}`,
         sampleBank,
         selector: origin.selector,
         sampleAddr,
@@ -1669,7 +1885,7 @@ async function patchEffectGroupInPlace(
         }
     }
 
-    const decoded = trimStorageSilence(await decodeClip(state, clip));
+    const decoded = await decodeStorageClip(state, clip);
     return allocateOrderedVoiceStorage(
         state,
         context,
@@ -2191,6 +2407,8 @@ function prepareOotVoiceBank(
         OOT_HUMAN_VOICE_SAMPLE_BANK_ID,
         baseSize,
         baseSize,
+        context,
+        privateSelector,
     );
     return true;
 }
@@ -2369,6 +2587,8 @@ function prepareMmVoiceBank(
         MM_HUMAN_VOICE_SAMPLE_BANK_ID,
         baseSize,
         baseSize,
+        context,
+        privateSelector,
     );
 
     return {
@@ -2513,28 +2733,6 @@ function mergeStorageSpans(spans: readonly StorageSpan[]) {
     return merged;
 }
 
-function orderedPhysicalKeysForSpecs(
-    builder: RomBuilder,
-    state: PatchState,
-    specs: readonly VoiceSetStorageSpec[],
-) {
-    const result = new Set<string>();
-    for (const spec of specs) {
-        if (!spec.set || !spec.orderedGroups || !spec.sequence) continue;
-        for (const [event, clips] of spec.set) {
-            if (!clips.length) continue;
-            const orderedEffects = spec.orderedGroups.get(event);
-            if (!orderedEffects) continue;
-            for (const effect of orderedEffects) {
-                const region = tryOrderedEffectSampleRegion(builder, state, spec.game, spec.context, effect);
-                if (!region) continue;
-                result.add(physicalSampleKey(region.sampleBank, region.sampleAddr, region.capacity));
-            }
-        }
-    }
-    return result;
-}
-
 function encodeVoiceAtRate(
     decoded: DecodedVoice,
     font: Uint8Array,
@@ -2561,24 +2759,38 @@ type IndependentDemandEntry = {
     demand: NonOrderedReservationDemand;
 };
 
+type IndependentDemandGroup = IndependentDemandEntry & {
+    aliases: IndependentDemandEntry[];
+    payload: VoiceStoragePayload;
+};
+
 type IndependentPlannedBin = {
     span: StorageSpan;
     remaining: number;
-    entries: IndependentDemandEntry[];
+    entries: IndependentDemandGroup[];
 };
 
 function independentDemandRate(demand: NonOrderedReservationDemand, rateCap: number) {
     return Math.min(preferredVoiceSampleRate(demand.decoded), rateCap);
 }
 
-function independentDemandSize(demand: NonOrderedReservationDemand, rateCap: number) {
-    return estimatedVadpcmSize(demand.decoded, independentDemandRate(demand, rateCap));
+function groupIndependentVoiceDemands(state: PatchState, entries: readonly IndependentDemandEntry[], rateCap: number) {
+    const groups = new Map<string, IndependentDemandGroup>();
+    for (const entry of entries) {
+        const { demand } = entry;
+        const payload = plannedVoicePayload(state, demand.context, demand.region.sample,
+            demand.decoded, independentDemandRate(demand, rateCap));
+        const key = `${demand.region.sampleBank.key}:${payload.key}`;
+        const existing = groups.get(key);
+        if (existing) existing.aliases.push(entry);
+        else groups.set(key, { ...entry, aliases: [entry], payload });
+    }
+    return [...groups.values()];
 }
 
 function tryPackIndependentDemands(
-    entries: readonly IndependentDemandEntry[],
+    entries: readonly IndependentDemandGroup[],
     spans: readonly StorageSpan[],
-    rateCap: number,
 ): IndependentPlannedBin[] | null {
     const bins: IndependentPlannedBin[] = spans.map(span => ({
         span: { ...span },
@@ -2587,13 +2799,13 @@ function tryPackIndependentDemands(
     }));
 
     const ordered = [...entries].sort((a, b) => {
-        const sizeA = independentDemandSize(a.demand, rateCap);
-        const sizeB = independentDemandSize(b.demand, rateCap);
+        const sizeA = a.payload.size;
+        const sizeB = b.payload.size;
         return sizeB - sizeA || a.demand.order - b.demand.order;
     });
 
     for (const entry of ordered) {
-        const size = independentDemandSize(entry.demand, rateCap);
+        const size = entry.payload.size;
         let best = -1;
         let bestRemaining = Number.MAX_SAFE_INTEGER;
         for (let i = 0; i < bins.length; ++i) {
@@ -2616,7 +2828,6 @@ async function collectIndependentVoiceDemands(
     state: PatchState,
     specs: readonly VoiceSetStorageSpec[],
 ) {
-    const orderedKeys = orderedPhysicalKeysForSpecs(builder, state, specs);
     const demands = new Map<string, NonOrderedReservationDemand>();
     let order = 0;
 
@@ -2631,9 +2842,13 @@ async function collectIndependentVoiceDemands(
                 const effect = effects[i];
                 const clip = voiceVariant(clips, i, effects.length);
                 const region = effectSampleRegion(builder, state, spec.game, spec.context, effect);
-                const key = physicalSampleKey(region.sampleBank, region.sampleAddr, region.capacity);
-                if (orderedKeys.has(key) || demands.has(key)) continue;
-                const decoded = trimStorageSilence(await decodeClip(state, clip));
+                const key = region.sampleKey;
+                const existing = demands.get(key);
+                if (existing) {
+                    existing.aliases.push({ context: spec.context, region });
+                    continue;
+                }
+                const decoded = await decodeStorageClip(state, clip);
                 const targetRate = preferredVoiceSampleRate(decoded);
                 demands.set(key, {
                     order: order++,
@@ -2642,6 +2857,7 @@ async function collectIndependentVoiceDemands(
                     clip,
                     decoded,
                     fullSize: estimatedVadpcmSize(decoded, targetRate),
+                    aliases: [{ context: spec.context, region }],
                 });
             }
         }
@@ -2699,7 +2915,7 @@ async function collectOrderedVoiceDemands(
                 event,
                 context: spec.context,
                 clip: clips[0],
-                decoded: trimStorageSilence(await decodeClip(state, clips[0])),
+                decoded: await decodeStorageClip(state, clips[0]),
                 regions,
                 sequenceByteBudget: orderedSequenceByteBudget(spec.game, spec.age, event),
             });
@@ -2727,6 +2943,30 @@ type GlobalVoiceRateCheck = {
     reason?: string;
 };
 
+function preparePrivateVoiceStaging(
+    state: PatchState,
+    orderedDemands: readonly OrderedPlanningDemand[],
+    independentDemands: ReadonlyMap<string, NonOrderedReservationDemand>,
+) {
+    const bytes = new Map<string, number>();
+    const add = (key: string, size: number) => bytes.set(key, (bytes.get(key) ?? 0) + size);
+    for (const demand of orderedDemands) add(demand.regions[0].sampleBank.key,
+        estimatedVadpcmSize(demand.decoded, preferredVoiceSampleRate(demand.decoded)));
+    for (const demand of independentDemands.values()) add(demand.region.sampleBank.key, demand.fullSize);
+
+    // Private writes retain their encoded buffers until compaction. A bounded virtual tail
+    // prevents temporary duplicates from using up the final ROM budget before sharing them.
+    for (const [key, size] of bytes) {
+        const pool = state.storagePools.get(key);
+        if (!pool?.virtual || !size) continue;
+        const start = pool.bank.data.length;
+        const end = start + size;
+        if (!Number.isSafeInteger(end) || end > 0xffffffff)
+            throw new Error('Custom voice staging exceeds the sample address range');
+        pool.spans = mergeStorageSpans([...pool.spans, { start, end }]);
+    }
+}
+
 function globalVoiceRateCheck(
     state: PatchState,
     orderedDemands: readonly OrderedPlanningDemand[],
@@ -2734,11 +2974,15 @@ function globalVoiceRateCheck(
     rateCap: number,
 ): GlobalVoiceRateCheck {
     const simulated = new Map<string, StorageSpan[]>();
-    const privateHighWater = new Map<string, number>();
-    const markPrivateUse = (key: string, start: number, size: number) => {
+    const replacements = new Map<string, Map<number, VoiceStoragePayload>>();
+    const orderedPayloads = new Map<string, VoiceStoragePayload>();
+    const markReplacement = (region: EffectSampleRegion, payload: VoiceStoragePayload) => {
+        const key = region.sampleBank.key;
         const bank = state.privateVoiceBanks.get(key);
         if (!bank) return;
-        privateHighWater.set(key, Math.max(privateHighWater.get(key) || bank.baseSize, start + size));
+        let samples = replacements.get(key);
+        if (!samples) replacements.set(key, samples = new Map());
+        samples.set(region.sample, payload);
     };
     for (const [key, pool] of state.storagePools) {
         simulated.set(key, pool.spans.map(span => ({ ...span })));
@@ -2763,17 +3007,30 @@ function globalVoiceRateCheck(
                     `${demand.sequenceByteBudget}-byte ordered sequence budget`,
             };
         }
+        const outputSamples = Math.max(1, Math.floor(demand.decoded.samples.length * plan.targetRate / demand.decoded.sampleRate));
+        let pcmOffset = 0;
         for (let i = 0; i < plan.parts.length; ++i) {
             const bytes = plan.parts[i] * 9;
             if (!consumePlannedStorage(spans, plan.candidates[i].span.start, bytes)) {
                 return { ok: false, reason: `Internal ordered storage simulation failed for ${demand.clip.name}` };
             }
-            markPrivateUse(bankKey, plan.candidates[i].span.start, bytes);
+            const region = demand.regions[i];
+            const samples = Math.min(plan.parts[i] * 16, outputSamples - pcmOffset);
+            const payload = plannedVoicePayload(state, demand.context, region.sample, demand.decoded,
+                plan.targetRate, pcmOffset, samples);
+            markReplacement(region, payload);
+            orderedPayloads.set(region.sampleKey, payload);
+            pcmOffset += samples;
         }
     }
 
     const byBank = new Map<string, IndependentDemandEntry[]>();
     for (const [key, demand] of independentDemands) {
+        const ordered = orderedPayloads.get(key);
+        if (ordered) {
+            for (const alias of demand.aliases) markReplacement(alias.region, ordered);
+            continue;
+        }
         const bankKey = demand.region.sampleBank.key;
         const list = byBank.get(bankKey) || [];
         list.push({ key, demand });
@@ -2782,7 +3039,8 @@ function globalVoiceRateCheck(
 
     for (const [bankKey, entries] of byBank) {
         const spans = simulated.get(bankKey) || [];
-        const plan = tryPackIndependentDemands(entries, spans, rateCap);
+        const groups = groupIndependentVoiceDemands(state, entries, rateCap);
+        const plan = tryPackIndependentDemands(groups, spans);
         if (!plan) {
             return {
                 ok: false,
@@ -2791,20 +3049,17 @@ function globalVoiceRateCheck(
                     `after the ordered voices are reserved`,
             };
         }
-        for (const bin of plan) {
-            const used = bin.entries.reduce(
-                (sum, entry) => sum + independentDemandSize(entry.demand, rateCap),
-                0,
-            );
-            if (used) markPrivateUse(bankKey, bin.span.start, used);
-        }
+        for (const group of groups)
+            for (const entry of group.aliases)
+                for (const alias of entry.demand.aliases) markReplacement(alias.region, group.payload);
     }
 
     let budgetCost = 0;
+    const plannedSizes = new Map<string, number>();
     for (const bank of state.privateVoiceBanks.values()) {
-        const usedEnd = privateHighWater.get(bank.key) || bank.baseSize;
-        const usedSize = alignUp(Math.max(bank.baseSize, usedEnd), MM_HUMAN_VOICE_FILE_ALIGNMENT);
-        budgetCost += bank.fixedBudgetCost + Math.max(0, usedSize - bank.baseSize);
+        const layout = privateVoiceLayout(bank, replacements.get(bank.key) ?? new Map());
+        plannedSizes.set(bank.key, layout.size);
+        budgetCost += layout.size;
     }
     if (budgetCost > state.extraStorageBudget) {
         return {
@@ -2815,6 +3070,7 @@ function globalVoiceRateCheck(
         };
     }
 
+    state.plannedPrivateSizes = plannedSizes;
     return { ok: true };
 }
 
@@ -2825,6 +3081,7 @@ async function chooseGlobalVoiceSampleRate(
 ) {
     const orderedDemands = await collectOrderedVoiceDemands(builder, state, specs);
     const independentDemands = await collectIndependentVoiceDemands(builder, state, specs);
+    preparePrivateVoiceStaging(state, orderedDemands, independentDemands);
     const check = (rate: number) => globalVoiceRateCheck(state, orderedDemands, independentDemands, rate);
     let top = MIN_POOLED_VOICE_SAMPLE_RATE;
     for (const demand of orderedDemands) top = Math.max(top, preferredVoiceSampleRate(demand.decoded));
@@ -2867,7 +3124,8 @@ async function reserveNonOrderedVoiceStorageLargestFirst(
     for (const [bankKey, entries] of byBank) {
         const pool = state.storagePools.get(bankKey);
         if (!pool) throw new Error(`Voice storage pool ${bankKey} was not prepared`);
-        const plan = tryPackIndependentDemands(entries, pool.spans, state.globalRateCap);
+        const groups = groupIndependentVoiceDemands(state, entries, state.globalRateCap);
+        const plan = tryPackIndependentDemands(groups, pool.spans);
         if (!plan) throw new Error(`Internal global voice-storage plan mismatch at ${state.globalRateCap} Hz`);
 
         const remaining: StorageSpan[] = [];
@@ -2879,8 +3137,7 @@ async function reserveNonOrderedVoiceStorageLargestFirst(
 
             let cursor = bin.span.start;
             const binEntries = [...bin.entries].sort((a, b) =>
-                independentDemandSize(b.demand, state.globalRateCap) -
-                independentDemandSize(a.demand, state.globalRateCap) ||
+                b.payload.size - a.payload.size ||
                 a.demand.order - b.demand.order,
             );
 
@@ -2896,13 +3153,14 @@ async function reserveNonOrderedVoiceStorageLargestFirst(
                 if (cursor + encoded.data.length > bin.span.end) {
                     throw new Error(`Voice-storage plan overflow while writing ${entry.demand.clip.name}`);
                 }
-                pool.bank.data.set(encoded.data, cursor);
-                markPrivateVoiceBankUse(state, bankKey, cursor, encoded.data.length);
-                state.patchedSamples.set(entry.key, {
-                    clipKey: clipKey(entry.demand.clip),
+                if (encoded.data.length !== entry.payload.size)
+                    throw new Error('Encoded voice length differs from its storage plan');
+                if (!pool.virtual) pool.bank.data.set(encoded.data, cursor);
+                for (const alias of entry.aliases) state.patchedSamples.set(alias.key, {
+                    clipKey: clipKey(alias.demand.clip),
                     encoded,
                     sampleAddr: cursor,
-                    selector: entry.demand.region.selector,
+                    selector: alias.demand.region.selector,
                 });
                 cursor += encoded.data.length;
             }
@@ -2953,6 +3211,80 @@ function registerMappedVoiceSetStorage(
     }
 }
 
+function installVoiceFont(builder: RomBuilder, game: 'oot' | 'mm', context: FontContext, font: Uint8Array, name: string) {
+    const oldSize = context.font.length;
+    const oldAddress = bufReadU32BE(context.bankTable, 0);
+    const vrom = builder.addFile({ game: 'custom', name, type: 'uncompressed', data: font })!;
+    bufWriteU32BE(context.bankTable, 0, vrom);
+    bufWriteU32BE(context.bankTable, 4, font.length);
+    context.font = font;
+    const owned = [`custom/${game}_ocarina_font`, `custom/${game}_voice_font`];
+    if (game === 'mm') owned.push('mm/bank_0_oot_adult_voice');
+    for (const previous of owned) {
+        if (previous !== name && builder.fileByName(previous)?.vaddr === oldAddress) builder.removeFile(previous);
+    }
+    // Cross-game enemy audio loads both games' font 0 into the host's permanent pool.
+    const growth = alignUp(font.length, 16) - alignUp(oldSize, 16);
+    for (const host of ['oot', 'mm'] as const) {
+        if (host !== game && !builder.fileByName(`enemy/audio/${host}/sequence`)) continue;
+        const heap = host === 'mm' ? 0x13b644 : 0x8010a1b4 - 0x800110a0;
+        const code = builder.fileByNameRequired(host + '/code').data;
+        if (bufReadU32BE(code, heap + 4) + growth >= bufReadU32BE(code, heap))
+            throw new Error(`Custom voice font exhausts the ${host} audio heap`);
+        for (const field of [4, 8]) bufWriteU32BE(code, heap + field, bufReadU32BE(code, heap + field) + growth);
+    }
+}
+
+function isolateSharedVoiceLoops(builder: RomBuilder, specs: readonly VoiceSetStorageSpec[]) {
+    const selected = new Map<FontContext, { game: 'oot' | 'mm'; samples: Set<number> }>();
+    let relocated = false;
+    for (const spec of specs) {
+        let targets = selected.get(spec.context);
+        if (!targets) selected.set(spec.context, targets = { game: spec.game, samples: new Set() });
+        for (const effect of mappedVoiceEffects(spec.set, spec.targets, spec.sequence ? spec.orderedGroups : null)) {
+            const offset = spec.context.sfxTable + effect * 8;
+            if (offset + 8 > spec.context.font.length) continue;
+            const sample = bufReadU32BE(spec.context.font, offset);
+            if (sample && sample + 0x10 <= spec.context.font.length) targets.samples.add(sample);
+        }
+    }
+    for (const [context, targets] of selected) {
+        const owners = new Map<number, Set<number>>();
+        walkFontSampleHeaders(context, sample => {
+            if (!sample || sample + 0x10 > context.font.length) return;
+            const loop = bufReadU32BE(context.font, sample + 8);
+            if (!loop || loop + 0x10 > context.font.length) return;
+            let samples = owners.get(loop);
+            if (!samples) owners.set(loop, samples = new Set());
+            samples.add(sample);
+        });
+        const copies: { sample: number; loop: number; size: number; offset: number }[] = [];
+        let end = alignUp(context.font.length, 0x10);
+        for (const [loop, samples] of owners) {
+            if (samples.size < 2) continue;
+            const changed = [...samples].filter(sample => targets.samples.has(sample));
+            if (changed.length === samples.size) changed.pop();
+            if (!changed.length) continue;
+            const size = bufReadU32BE(context.font, loop + 8) ? 0x30 : 0x10;
+            if (loop + size > context.font.length) throw new Error('Shared voice loop extends past its soundfont');
+            for (const sample of changed) {
+                copies.push({ sample, loop, size, offset: end });
+                end += size;
+            }
+        }
+        if (!copies.length) continue;
+        const font = new Uint8Array(end);
+        font.set(context.font);
+        for (const copy of copies) {
+            font.set(context.font.subarray(copy.loop, copy.loop + copy.size), copy.offset);
+            bufWriteU32BE(font, copy.sample + 8, copy.offset);
+        }
+        installVoiceFont(builder, targets.game, context, font, `custom/${targets.game}_voice_font`);
+        relocated = true;
+    }
+    return relocated;
+}
+
 function patchPlayableOcarina(builder: RomBuilder, game: 'oot' | 'mm', context: FontContext, instrument: OcarinaInstrument) {
     const id = game === 'oot' ? OOT_HUMAN_VOICE_SAMPLE_BANK_ID : MM_HUMAN_VOICE_SAMPLE_BANK_ID;
     const selector = context.bankTable.subarray(10, 12).indexOf(id);
@@ -2962,24 +3294,7 @@ function patchPlayableOcarina(builder: RomBuilder, game: 'oot' | 'mm', context: 
     if (program >= Math.min(context.bankTable[12], 126)) throw new Error('No free playable ocarina program');
     const samples = builder.fileByNameRequired(`custom/${game}_human_voice_bank`).data;
     const font = installOcarina(context.font, samples, selector, program, instrument);
-    const oldSize = context.font.length;
-    const oldAddress = bufReadU32BE(context.bankTable, 0);
-    const vrom = builder.addFile({ game: 'custom', name: `custom/${game}_ocarina_font`, type: 'uncompressed', data: font })!;
-    bufWriteU32BE(context.bankTable, 0, vrom);
-    bufWriteU32BE(context.bankTable, 4, font.length);
-    context.font = font;
-    const hybrid = builder.fileByName('mm/bank_0_oot_adult_voice');
-    if (game === 'mm' && hybrid?.vaddr === oldAddress) builder.removeFile('mm/bank_0_oot_adult_voice');
-    // Cross-game enemy audio loads both games' font 0 into the host's permanent pool.
-    const growth = alignUp(font.length, 16) - alignUp(oldSize, 16);
-    for (const host of ['oot', 'mm'] as const) {
-        if (host !== game && !builder.fileByName(`enemy/audio/${host}/sequence`)) continue;
-        const heap = host === 'mm' ? 0x13b644 : 0x8010a1b4 - 0x800110a0;
-        const code = builder.fileByNameRequired(host + '/code').data;
-        if (bufReadU32BE(code, heap + 4) + growth >= bufReadU32BE(code, heap))
-            throw new Error(`Custom ocarina exhausts the ${host} audio heap`);
-        for (const field of [4, 8]) bufWriteU32BE(code, heap + field, bufReadU32BE(code, heap + field) + growth);
-    }
+    installVoiceFont(builder, game, context, font, `custom/${game}_ocarina_font`);
     const sequences = [getSequence0(builder, game), builder.fileByName(`enemy/audio/${game}/sequence`)?.data];
     const table = game === 'oot' ? 0x5f30 : 0xb1ce;
     for (const sequence of sequences) {
@@ -3018,12 +3333,13 @@ export async function patchPlayerVoices(
 
     const ootContext = hasOotAdult || hasOotChild || ootVoices.ocarina ? getFont0(builder, 'oot') : null;
     const ootSequence = ootContext ? getSequence0(builder, 'oot') : null;
+    let ootPrivateBankPrepared = false;
     if (ootContext) {
-        prepareOotVoiceBank(builder, state, ootContext, ootVoices.adult, ootVoices.child, ootVoices.ocarina);
+        ootPrivateBankPrepared = prepareOotVoiceBank(builder, state, ootContext, ootVoices.adult, ootVoices.child, ootVoices.ocarina);
         if (ootVoices.ocarina) patchPlayableOcarina(builder, 'oot', ootContext, ootVoices.ocarina);
     }
 
-    const needsMmVoiceBank = hasMmAdult || hasMmChild || hasOotAdult || !!mmVoices.ocarina;
+    const needsMmVoiceBank = hasMmAdult || hasMmChild || !!mmVoices.ocarina || (hasOotAdult && !ootPrivateBankPrepared);
     const mmContext = needsMmVoiceBank ? getFont0(builder, 'mm') : null;
     const mmSequence = mmContext ? getSequence0(builder, 'mm') : null;
 
@@ -3032,14 +3348,6 @@ export async function patchPlayerVoices(
         if (!mmContext) throw new Error('MM Soundfont 0 is unavailable for Human voice isolation');
         mmAdultLayout = prepareMmVoiceBank(builder, state, mmContext, hasMmChild, mmVoices.ocarina);
         if (mmVoices.ocarina) patchPlayableOcarina(builder, 'mm', mmContext, mmVoices.ocarina);
-    }
-
-    // Redirecting soundfont samples can change which native audio files still deduplicate.
-    // Measure the resulting layout, excluding the private banks already charged by the allocator.
-    if (state.privateVoiceBanks.size) {
-        const bankFiles = new Set([...state.privateVoiceBanks.values()].map(bank => bank.fileName));
-        const headroom = await builder.projectedHeadroom(bankFiles);
-        state.extraStorageBudget = Math.min(state.extraStorageBudget, headroom);
     }
 
     const resolvedMmChildTargets =
@@ -3146,6 +3454,13 @@ export async function patchPlayerVoices(
         });
     }
 
+    const fontsRelocated = isolateSharedVoiceLoops(builder, storageSpecs);
+    if (state.privateVoiceBanks.size || fontsRelocated) {
+        const bankFiles = new Set([...state.privateVoiceBanks.values()].map(bank => bank.fileName));
+        const headroom = await builder.projectedHeadroom(bankFiles);
+        state.extraStorageBudget = Math.min(state.extraStorageBudget, headroom);
+    }
+    capturePrivateVoiceBanks(builder, state);
     state.globalRateCap = await chooseGlobalVoiceSampleRate(builder, state, storageSpecs);
 
     if (ootContext) {
