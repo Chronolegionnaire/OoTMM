@@ -27907,6 +27907,7 @@ sharedPolicies:
           - 46
     allow:
       - all-enemies
+    deny: large-enemies
   mm/overworld/Sakon Hideout - Deku Baba:
     rooms:
       - game: mm

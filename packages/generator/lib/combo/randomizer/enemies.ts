@@ -79,12 +79,25 @@ function mmSpawnPositionChanges(rom: Uint8Array, actorOffset: number, delta?: re
   });
 }
 
+function mmPreservesBioBabaAnchor(placement: NonNullable<EnemyPlan[number]['placement']>): boolean {
+  const { targetGame, targetActorId, targetParams, sourceActorId, raw } = placement;
+  const target = { game: targetGame, actorId: targetActorId, params: targetParams };
+  if (!enemySpawnMacroMatches('rooted-bio-baba', { target })) return false;
+  const source = { actorId: sourceActorId, params: (raw[14] << 8) | raw[15] };
+  if (raw.length !== 16 || (((raw[0] << 8) | raw[1]) & 0x1fff) !== sourceActorId ||
+    !enemySpawnMacroMatches('mm-mounted-bio-baba-native', { source, target }))
+    throw new Error('Rooted Bio Baba requires an authored rooted anchor');
+  return true;
+}
+
 function planExactMmPlacements(rom: Uint8Array, plan: EnemyPlan, foreign: ReadonlyMap<string, ForeignEnemyPlacement>,
   addresses: GameAddresses, patch: Patchfile): Change[] {
   const writes = new Map<number, number>();
   for (const row of plan) {
     const { placement, target } = row;
-    if (!placement || placement.grotto !== undefined || placement.sourceActorId === 0x13a) continue;
+    if (!placement) continue;
+    const preserveAnchor = mmPreservesBioBabaAnchor(placement);
+    if (placement.grotto !== undefined || placement.sourceActorId === 0x13a) continue;
     const { actorOffset, raw, targetGame, targetActorId, targetParams, dryAquatic } = placement;
     if (!matchesMmActorEntry(rom, actorOffset, raw))
       throw new Error('MM original actor entry mismatch at ' + actorOffset.toString(16));
@@ -101,13 +114,13 @@ function planExactMmPlacements(rom: Uint8Array, plan: EnemyPlan, foreign: Readon
     writes.set(actorOffset, (bufReadU16BE(rom, actorOffset) & 0xf000) | actorId);
     writes.set(actorOffset + 14, targetParams);
     const { spawnOffset } = spawnEncounter(enemyPlanEncounterId(row));
-    for (const change of mmSpawnPositionChanges(rom, actorOffset, spawnOffset))
+    for (const change of mmSpawnPositionChanges(rom, actorOffset, preserveAnchor ? undefined : spawnOffset))
       writes.set(change.offset, change.value);
     if (enemyIsCarnivorousLily(targetGame, targetActorId) && mmWaterSurfaceSlot(actorOffset))
       writes.set(actorOffset + 4, lilyWaterSurfaceY('mm', rom, actorOffset, mmWaterSurfaceSlot(actorOffset)!, addresses, patch) & 0xffff);
     if (targetGame === 'mm' && targetActorId === 0x1a8)
       writes.set(actorOffset + 4, nativeBigOctoPlacementY(rom, actorOffset, addresses, patch) & 0xffff);
-    if (!dryAquatic && mmAquaticTarget(targetGame, targetActorId, targetParams) &&
+    if (!preserveAnchor && !dryAquatic && mmAquaticTarget(targetGame, targetActorId, targetParams) &&
       (targetActorId !== 0x12d || !!mmAquaticSlot(actorOffset)))
       writes.set(actorOffset + 4, mmAquaticPlacementY(rom, actorOffset, addresses, patch) & 0xffff);
     if (targetGame === 'oot' && targetActorId === 0xde)
@@ -142,7 +155,9 @@ function exactMmActivationRecords(rom: Uint8Array, plan: EnemyPlan, patch: Patch
   const relocations = patch.meta.enemyRoomRelocations ?? [];
   return plan.flatMap(row => {
     const placement = row.placement;
-    if (!placement || placement.sourceActorId === 0x13a) return [];
+    if (!placement) return [];
+    const preserveAnchor = mmPreservesBioBabaAnchor(placement);
+    if (placement.sourceActorId === 0x13a) return [];
     const { virtualFloor, spawnOffset } = spawnEncounter(enemyPlanEncounterId(row));
     const { actorOffset, raw, targetGame, targetActorId, targetParams, sourceActorId, dryAquatic } = placement;
     const peahat = targetGame === 'mm' && targetActorId === 0x14 && targetParams === 0 && sourceActorId !== 0x14;
@@ -164,7 +179,7 @@ function exactMmActivationRecords(rom: Uint8Array, plan: EnemyPlan, patch: Patch
     if (skullwall) verifyMmSkullwalltulaSlot(rom, placement);
 
     const changes = [
-      ...mmSpawnPositionChanges(rom, actorOffset, spawnOffset),
+      ...mmSpawnPositionChanges(rom, actorOffset, preserveAnchor ? undefined : spawnOffset),
       { offset: actorOffset, value: (bufReadU16BE(rom, actorOffset) & 0xf000) | runtimeId },
       { offset: actorOffset + 14, value: targetParams },
     ];
@@ -172,7 +187,7 @@ function exactMmActivationRecords(rom: Uint8Array, plan: EnemyPlan, patch: Patch
       changes.push({ offset: actorOffset + 4, value: lilyWaterSurfaceY('mm', rom, actorOffset, mmWaterSurfaceSlot(actorOffset)!) & 0xffff });
     if (targetActorId === 0x1a8)
       changes.push({ offset: actorOffset + 4, value: nativeBigOctoPlacementY(rom, actorOffset) & 0xffff });
-    else if (!dryAquatic && mmAquaticTarget(targetGame, targetActorId, targetParams) &&
+    else if (!preserveAnchor && !dryAquatic && mmAquaticTarget(targetGame, targetActorId, targetParams) &&
       (targetActorId !== 0x12d || !!mmAquaticSlot(actorOffset)))
       changes.push({ offset: actorOffset + 4, value: mmAquaticPlacementY(rom, actorOffset) & 0xffff });
 

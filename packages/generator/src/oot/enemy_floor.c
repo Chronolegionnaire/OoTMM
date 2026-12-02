@@ -21,7 +21,22 @@ void comboEnemyNativeFloorEntry(PlayState* play, const ActorEntry* source, Actor
     if (WaterBox_GetSurface1(play, &play->colCtx, origin.x, origin.z, &waterY, &waterBox) &&
         waterY > floorY && waterY <= origin.y)
         floorY = waterY;
-    if (floorY != BGCHECK_Y_MIN)
+    if (floorY > BGCHECK_Y_MIN && floorY < 30000.f)
+    {
+        adjusted->pos.y = (s16)floorY;
+        return;
+    }
+
+    Vec3f raised = origin;
+    Vec3f hit;
+    CollisionPoly* ceiling;
+    s32 bgId;
+    raised.y = (float)source->pos.y + 40.f;
+    if (BgCheck_EntityLineTest1(&play->colCtx, &origin, &raised, &hit, &ceiling, 0, 0, 1, 0, &bgId))
+        raised.y = hit.y - 1.f;
+    floorPoly = NULL;
+    floorY = BgCheck_EntityRaycastDown1(&play->colCtx, &floorPoly, &raised);
+    if (floorPoly && floorY > origin.y && floorY <= raised.y && floorY < 30000.f)
         adjusted->pos.y = (s16)floorY;
 }
 

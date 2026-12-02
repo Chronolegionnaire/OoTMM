@@ -576,20 +576,20 @@
   all:
     - game: mm
       actor: 301
+      params: [0, 1]
     - field: source.actorId
       equals: 301
     - field: source.params
-      mask: 255
-      equals: 0
-    - field: target.params
-      equalsField: source.params
+      oneOf: [0, 1]
 
 "mm-aquatic-source":
   any:
     - not: mm-aquatic
     - mm-mounted-bio-baba-native
-    - field: facts.aquaticSlot
-      equals: true
+    - all:
+        - not: rooted-bio-baba
+        - field: facts.aquaticSlot
+          equals: true
 
 "mm-native-counterpart-slot":
   any:

@@ -342,7 +342,7 @@ static int goldFloorAt(PlayState* play, Actor* actor, Vec3f* position, f32 heigh
         return 0;
     Vec3f feet = { position->x, y + 2.f, position->z };
     Vec3f head = { position->x, y + height + 80.f, position->z }, hit;
-    if (BgCheck_EntityLineTest1(&play->colCtx, &feet, &head, &hit, &poly, 1, 0, 1, 0, &bgId))
+    if (BgCheck_EntityLineTest1(&play->colCtx, &feet, &head, &hit, &poly, 1, 1, 1, 0, &bgId))
         return 0;
     position->y = y + height;
     return 1;
@@ -361,7 +361,7 @@ static int goldFloor(PlayState* play, Actor* actor, Vec3f* position, f32 height,
         CollisionPoly* ceiling;
         s32 bgId;
         if (BgCheck_EntityLineTest1(&play->colCtx, &below, &above, &hit, &ceiling, 0, 0, 1, 0, &bgId))
-            searchY -= 16.f;
+            searchY = hit.y - 4.f;
     }
     for (int radius = 0; radius <= maxRadius; radius += maxRadius <= 150 ? 5 : 64)
     {
@@ -405,7 +405,7 @@ static int goldFloor(PlayState* play, Actor* actor, Vec3f* position, f32 height,
             CollisionPoly* wall;
             s32 bgId;
             if (grounded && radius && (BgCheck_EntityLineTest1(&play->colCtx, &from, &to, &hit, &wall, 1, 0, 0, 0, &bgId) ||
-                BgCheck_EntityLineTest1(&play->colCtx, &to, &feet, &hit, &wall, 1, 0, 1, 0, &bgId)))
+                BgCheck_EntityLineTest1(&play->colCtx, &to, &feet, &hit, &wall, 1, 1, 1, 0, &bgId)))
                 continue;
 
             for (int side = 0; side < 8; ++side)

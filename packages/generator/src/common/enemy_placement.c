@@ -644,6 +644,14 @@ static Actor* nativePlacementForeignSpawn(ActorContext*, ActorEntry*, PlayState*
 #endif
 static void nativePlacementFini(Actor*, PlayState*);
 
+#if defined(GAME_OOT)
+static void nativePlacementRestoreClubAnchor(Actor* actor)
+{
+    if (actor->id == ACTOR_EN_MB && actor->params == 0)
+        actor->world.pos.z = actor->prevPos.z = actor->home.pos.z;
+}
+#endif
+
 static void nativePlacementInit(Actor* actor, PlayState* play)
 {
     NativePlacementState* state = nativePlacementState(actor);
@@ -661,6 +669,9 @@ static void nativePlacementInit(Actor* actor, PlayState* play)
         comboEnemyAirPlacement(play, actor, 40.f);
     if (state->init)
         state->init(actor, play);
+#if defined(GAME_OOT)
+    nativePlacementRestoreClubAnchor(actor);
+#endif
     sNativeScope = previous;
     state->init = NULL;
     if (state->operation == 15 && actor->update)
@@ -1320,8 +1331,12 @@ static Actor* nativePlacementTraitsSpawn(ActorContext* ctx, ActorEntry* entry, P
     if (traits & ENEMY_NATIVE_UPRIGHT)
     {
 #if defined(GAME_MM)
-        copy.rot.x &= 0x7f;
-        copy.rot.z &= 0x7f;
+        /* Mounted Bio Babas keep the certified source's attachment rotation. */
+        if ((copy.id & 0x1fff) != 0x12d || (u16)copy.params > 1)
+        {
+            copy.rot.x &= 0x7f;
+            copy.rot.z &= 0x7f;
+        }
 #else
         copy.rot.x = copy.rot.z = 0;
 #endif
@@ -1364,6 +1379,10 @@ static Actor* nativePlacementTraitsSpawn(ActorContext* ctx, ActorEntry* entry, P
         memset(state, 0, sizeof(*state));
         return NULL;
     }
+#if defined(GAME_OOT)
+    if (!actor->init)
+        nativePlacementRestoreClubAnchor(actor);
+#endif
     if (base == 15 && !actor->init)
         Actor_ChangeCategory(play, &play->actorCtx, actor, ACTORCAT_ENEMY);
 #if defined(GAME_OOT)
