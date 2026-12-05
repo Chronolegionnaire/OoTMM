@@ -9,7 +9,7 @@ export const OOT_FORM_BANKS = [
   { name: 'Deku', bytes: 62288 },
   { name: 'Goron', bytes: 48336 },
   { name: 'Zora', bytes: 65376 },
-  { name: 'Fierce_Deity', bytes: 20880 },
+  { name: 'Fierce_Deity', bytes: 20992 },
 ] as const;
 
 export const OOT_FORM_ACTORS = [
