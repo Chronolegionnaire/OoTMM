@@ -93,7 +93,9 @@ function asmPatchGroups(world: LogicResultWorld, settings: Settings) {
     MM_CS_IGOS: settings.cutsceneIntroIgos,
     MM_CS_GOMESS: settings.cutsceneIntroGomess,
     MM_CS_TWINMOLD: settings.cutsceneIntroTwinmold,
-    MM_CS_MAJORA: settings.cutsceneIntroMajora
+    MM_CS_MAJORA: settings.cutsceneIntroMajora,
+    OOT_ENEMY_SHUFFLE: settings.games !== 'mm' && (settings.enemyShuffleOot || settings.enemyShuffleOotMinibossOnly),
+    MM_ENEMY_SHUFFLE: settings.games !== 'oot' && (settings.enemyShuffleMm || settings.enemyShuffleMmMinibossOnly),
   };
   const keys = Object.keys(groups) as PatchGroup[];
   return keys.filter((k) => groups[k]);

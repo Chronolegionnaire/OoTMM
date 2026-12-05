@@ -27,10 +27,16 @@ PATCH_START 0x801A2090
      nop
 PATCH_END
 
+PATCH_GROUP PG_MM_ENEMY_SHUFFLE
 PATCH_START 0x801a2e54
   j Audio_StoreBgmWithoutMiniboss
    nop
 PATCH_END
+PATCH_START 0x801a2ed8
+  j Audio_RestoreBgmForNativeEncounter
+   nop
+PATCH_END
+PATCH_GROUP_END
 
 .set push
 .set noreorder
@@ -81,11 +87,6 @@ Audio_ApplyImportedEnemyFilter:
   j 0x8019ee84
    andi t2,t2,0xff
 .set pop
-
-PATCH_START 0x801a2ed8
-  j Audio_RestoreBgmForNativeEncounter
-   nop
-PATCH_END
 
 .set push
 .set noreorder

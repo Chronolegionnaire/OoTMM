@@ -71,10 +71,16 @@ PATCH_START 0x800c03bc
   move t6,t5
 PATCH_END
 
+PATCH_GROUP PG_OOT_ENEMY_SHUFFLE
 PATCH_START 0x800c6820
   j Audio_StoreBgmWithoutMiniboss
    nop
 PATCH_END
+PATCH_START 0x800c6894
+  j Audio_RestoreBgmForNativeEncounter
+   nop
+PATCH_END
+PATCH_GROUP_END
 
 .set push
 .set noreorder
@@ -116,11 +122,6 @@ PATCH_START 0x800c04e4
    nop
 PATCH_END
 .set pop
-
-PATCH_START 0x800c6894
-  j Audio_RestoreBgmForNativeEncounter
-   nop
-PATCH_END
 
 .set push
 .set noreorder

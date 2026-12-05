@@ -64,6 +64,8 @@ export const PATCH_GROUPS = [
   'MM_CS_GOMESS',
   'MM_CS_TWINMOLD',
   'MM_CS_MAJORA',
+  'OOT_ENEMY_SHUFFLE',
+  'MM_ENEMY_SHUFFLE',
 ] as const;
 
 export type PatchGroup = typeof PATCH_GROUPS[number];
