@@ -1772,7 +1772,9 @@ retrySeed:;
             g.roomEnemyLackSoul = 1;
             return 1;
         }
-        if (Flags_GetClear(play, room))
+        int hasReward = id == ACTOR_EN_PAMETFROG || id == ACTOR_EN_BIGSLIME ||
+            (id == ACTOR_EN_KNIGHT && !gMmExtraFlags.songEmptiness);
+        if (!hasReward && Flags_GetClear(play, room))
         {
             NativePlacementSpawnEntry(ctx, &record.original, play);
             return 1;

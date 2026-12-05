@@ -14,7 +14,7 @@ int comboEnemyCombatActive(PlayState* play);
 
 enum
 {
-    ARENA_INIT, ARENA_ACTIVE, ARENA_HINT, ARENA_REWARD, ARENA_DONE
+    ARENA_INIT, ARENA_ACTIVE, ARENA_HINT, ARENA_CLEAR, ARENA_REWARD, ARENA_DONE
 };
 
 typedef struct EnemyScriptedArena
@@ -126,29 +126,37 @@ static int curtains(EnemyScriptedArena* arena, PlayState* play)
     return ready;
 }
 
-static void releasePlacement(EnemyScriptedArena* arena, PlayState* play)
-{
-    arena->binding.pending = 0;
-    comboEnemyScriptedCancelPlacement(&arena->binding.actor, play);
-}
-
-static void clearRoom(EnemyScriptedArena* arena, PlayState* play)
+static void finishEncounter(EnemyScriptedArena* arena, PlayState* play)
 {
     s16 flag = sourceSwitch(arena);
     if (flag != 0x7f)
         Flags_SetSwitch(play, flag);
-    if (g.roomEnemyLackSoul || comboEnemyEncounterPending(arena->binding.actor.room))
-        return;
-    for (int category = ACTORCAT_ENEMY; category <= ACTORCAT_BOSS; ++category)
-        if (category == ACTORCAT_ENEMY || category == ACTORCAT_BOSS)
-            for (Actor* actor = play->actorCtx.actors[category].first; actor; actor = actor->next)
-                /* Igos's curtains and the Secret Shrine's ceiling drips use the boss category. */
-                if (actor->room == arena->binding.actor.room && actor->update &&
-                    actor->id != ACTOR_BOSS_06 && actor->id != ACTOR_EN_WATER_EFFECT &&
-                    !comboEnemyIsRedeadCorpse(actor))
-                    return;
-    Flags_SetClearTemp(play, arena->binding.actor.room);
-    Flags_SetClear(play, arena->binding.actor.room);
+    if (sourceId(arena) == ACTOR_EN_WIZ)
+        for (Actor* prop = play->actorCtx.actors[ACTORCAT_PROP].first; prop; prop = prop->next)
+            if (prop->id == ACTOR_EN_WIZ_BROCK && prop->room == arena->binding.actor.room)
+                prop->colChkInfo.health = 0;
+
+    arena->binding.pending = 0;
+    comboEnemyScriptedCancelPlacement(&arena->binding.actor, play);
+    arena->phase = ARENA_CLEAR;
+}
+
+static int tryClearRoom(EnemyScriptedArena* arena, PlayState* play)
+{
+    s32 room = arena->binding.actor.room;
+    if (Flags_GetClear(play, room))
+        return 1;
+    if (g.roomEnemyLackSoul || comboEnemyEncounterPending(room))
+        return 0;
+    static const u8 categories[] = { ACTORCAT_ENEMY, ACTORCAT_BOSS };
+    for (u32 i = 0; i < ARRAY_COUNT(categories); ++i)
+        for (Actor* actor = play->actorCtx.actors[categories[i]].first; actor; actor = actor->next)
+            if (actor->id != ACTOR_BOSS_06 && actor->id != ACTOR_EN_WATER_EFFECT &&
+                comboEnemyActiveInRoom(actor, room))
+                return 0;
+
+    Flags_SetClearTemp(play, room);
+    return 1;
 }
 
 static int frog(EnemyScriptedArena* arena, PlayState* play)
@@ -202,8 +210,7 @@ static void ArenaUpdate(Actor* actor, PlayState* play)
     {
         if (completed(arena, play))
         {
-            releasePlacement(arena, play);
-            arena->phase = ARENA_REWARD;
+            finishEncounter(arena, play);
             arena->reward = 2;
         }
         else
@@ -255,8 +262,7 @@ static void ArenaUpdate(Actor* actor, PlayState* play)
             arena->phase = ARENA_HINT;
             return;
         }
-        releasePlacement(arena, play);
-        arena->phase = ARENA_REWARD;
+        finishEncounter(arena, play);
     }
     if (arena->phase == ARENA_HINT)
     {
@@ -269,12 +275,16 @@ static void ArenaUpdate(Actor* actor, PlayState* play)
             return;
         }
         Message_Close(play);
-        releasePlacement(arena, play);
+        finishEncounter(arena, play);
+    }
+    if (arena->phase == ARENA_CLEAR)
+    {
+        if (!tryClearRoom(arena, play))
+            return;
         arena->phase = ARENA_REWARD;
     }
     if (arena->phase == ARENA_REWARD)
     {
-        clearRoom(arena, play);
         if (sourceId(arena) == 0x115)
         {
             if (Actor_HasParentZ(actor) || gMmExtraFlags.songEmptiness)

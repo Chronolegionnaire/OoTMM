@@ -548,8 +548,9 @@ static int canSpawnSoul(PlayState *play, s16 actorId, u16 variable)
     case ACTOR_EN_JSO2:
         return comboHasSoulMm(GI_MM_SOUL_ENEMY_GARO);
     case ACTOR_EN_WIZ:
-    case ACTOR_EN_WIZ_BROCK:
         return comboHasSoulMm(GI_MM_SOUL_ENEMY_WIZZROBE);
+    case ACTOR_EN_WIZ_BROCK:
+        return opt(comboHasSoulMm(GI_MM_SOUL_ENEMY_WIZZROBE));
     case ACTOR_EN_DEATH:
         return comboHasSoulMm(GI_MM_SOUL_ENEMY_GOMESS);
     case ACTOR_EN_PAMETFROG:
@@ -573,8 +574,10 @@ static int canSpawnSoul(PlayState *play, s16 actorId, u16 variable)
     case ACTOR_BOSS_02:
         return comboHasSoulMm(GI_MM_SOUL_BOSS_TWINMOLD);
     case ACTOR_EN_KNIGHT:
-    case ACTOR_BOSS_06:
         return comboHasSoulMm(GI_MM_SOUL_BOSS_IGOS);
+    case ACTOR_BOSS_06:
+        /* Both Igos and the shuffled throne room controller supply the curtains' parent. */
+        return 1;
     case ACTOR_EN_NEO_REEBA:
         return comboHasSoulMm(GI_MM_SOUL_ENEMY_LEEVER);
     case ACTOR_EN_SKB:
