@@ -3,6 +3,7 @@ import { classifyProcessedPlayerModel } from '@ootmm/core';
 import { bufInsert, bufReadU32BE, bufWriteU32BE } from '../util/buffer';
 import {
   firstPersonArmParts,
+  preparePlayerBottleHand,
   OOT_LINK_ADULT_OFFSETS,
   OOT_LINK_CHILD_OFFSETS,
   patchBadPlayerRenderModes,
@@ -1260,6 +1261,7 @@ function ootProcessedBodyLuts(age: MmModelAge): Record<string, number> {
     'Limb 20': d.LUT_DL_TORSO,
     'Fist.L': d.LUT_DL_LFIST,
     'Fist.R': d.LUT_DL_RFIST,
+    'Bottle.Hand.L': d.LUT_DL_LHAND_BOTTLE,
   };
 }
 
@@ -1406,6 +1408,9 @@ export function prepareMmModel(
   const manifest = processed ? undefined : stockManifest ?? parseManifest(data);
   const fps = firstPersonArmParts(data, crossGame ? 'oot' : 'mm', age, processed,
     name => manifest?.entries.get(name));
+  const ootOffsets = age === 'adult' ? OOT_LINK_ADULT_OFFSETS : OOT_LINK_CHILD_OFFSETS;
+  const bottleHand = stockManifest ? 0 : preparePlayerBottleHand(data, crossGame ? ootOffsets : MM_LINK_OFFSETS,
+    processed ? undefined : name => manifest?.entries.get(name));
 
   if (processed && crossGame) {
     data = convertProcessedOotToMm(
@@ -1428,7 +1433,9 @@ export function prepareMmModel(
         continue;
       }
 
-      const pointer = resolveManifestPiece(rawManifest.entries, name, newPipeline);
+      const pointer = name === 'Bottle.Hand.L'
+        ? (bottleHand ? bottleHand - BASE_OFFSET : null)
+        : resolveManifestPiece(rawManifest.entries, name, newPipeline);
 
       if (pointer === null) {
         missing.push(name);

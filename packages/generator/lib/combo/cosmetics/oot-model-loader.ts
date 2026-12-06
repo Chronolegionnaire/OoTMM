@@ -1,9 +1,11 @@
 import { align16 } from '../util';
 import { classifyProcessedPlayerModel } from '@ootmm/core';
+import { MM_LINK_OFFSETS } from './mm-model-loader';
 import { bufInsert, bufReadU16BE, bufReadU32BE, bufWriteU16BE, bufWriteU32BE } from '../util/buffer';
 import {
   ootPartMaterial,
   firstPersonArmParts,
+  preparePlayerBottleHand,
   OOT_LINK_ADULT_OFFSETS,
   OOT_LINK_CHILD_OFFSETS,
   patchBadPlayerRenderModes,
@@ -867,6 +869,7 @@ const MM_PROCESSED_BODY_LUTS: Record<string, number> = {
   'Limb 20': 0x06005180,
   'Fist.L': 0x06005190,
   'Fist.R': 0x060051a8,
+  'Bottle.Hand.L': MM_LINK_OFFSETS.LUT_DL_LHAND_BOTTLE,
 };
 
 function readProcessedDirectLutTarget(data: Uint8Array, address: number, description: string) {
@@ -980,76 +983,6 @@ function convertProcessedMmToOot(
   return data;
 }
 
-function bottleListTarget(data: Uint8Array, address: number): number {
-  const seen = new Set<number>();
-  while ((address >>> 24) === 6) {
-    const offset = address & 0xffffff;
-    if (offset + 8 > data.length || seen.has(offset))
-      return 0;
-    if (bufReadU32BE(data, offset) !== 0xde010000)
-      return address;
-    seen.add(offset);
-    address = bufReadU32BE(data, offset + 4);
-  }
-  return address;
-}
-
-function bottleHandIsEmpty(data: Uint8Array, address: number): boolean {
-  if (!address)
-    return true;
-  const pending = [address];
-  const seen = new Set<number>();
-  let budget = 8192;
-  while (pending.length) {
-    const target = pending.pop()!;
-    if ((target >>> 24) !== 6)
-      return false;
-    let offset = target & 0xffffff;
-    while (true) {
-      if (offset + 8 > data.length || --budget <= 0)
-        return false;
-      if (seen.has(offset))
-        break;
-      seen.add(offset);
-      const op = data[offset];
-      if (op === 0xdf)
-        break;
-      if (op === 0xde) {
-        pending.push(bufReadU32BE(data, offset + 4));
-        if (data[offset + 1] === 1)
-          break;
-      } else if (op >= 0x02 && op <= 0x08) {
-        return false;
-      }
-      offset += 8;
-    }
-  }
-  return true;
-}
-
-function repairProcessedBottleHand(data: Uint8Array, vanilla: Uint8Array, age: OotModelAge): Uint8Array {
-  const pieces = age === 'adult' ? ADULT_PIECES : CHILD_PIECES;
-  const skips = age === 'adult' ? ADULT_SKIPS : CHILD_SKIPS;
-  const handLut = pieces['Bottle.Hand.L'][0];
-  const hand = bottleListTarget(data, handLut);
-  const glass = bottleListTarget(data, pieces['Bottle'][0]);
-  if (hand !== glass && !bottleHandIsEmpty(data, hand))
-    return data;
-
-  const start = align16(data.length);
-  const copied = loadVanilla(vanilla, ['Bottle.Hand.L'], start, pieces, skips);
-  const handOffset = copied.offsets.get('Bottle.Hand.L');
-  if (handOffset === undefined)
-    throw new Error('Failed to restore OoT bottle hand');
-  const expanded = new Uint8Array(start + copied.data.length);
-  expanded.set(data);
-  expanded.set(copied.data, start);
-  const entry = handLut & 0xffffff;
-  bufWriteU32BE(expanded, entry, 0xde010000);
-  bufWriteU32BE(expanded, entry + 4, BASE_OFFSET + start + handOffset);
-  return expanded;
-}
-
 export function prepareOotModel(model: Uint8Array, vanilla: Uint8Array, age: OotModelAge, crossGame = false): PreparedOotModel {
   const size = age === 'adult' ? ADULT_SIZE : CHILD_SIZE;
   const hierarchy = age === 'adult' ? ADULT_HIERARCHY : CHILD_HIERARCHY;
@@ -1063,6 +996,9 @@ export function prepareOotModel(model: Uint8Array, vanilla: Uint8Array, age: Oot
   const manifest = processed ? 0 : scan(data, '!PlayAsManifest0');
   const fps = firstPersonArmParts(data, crossGame ? 'mm' : 'oot', age, processed,
     name => manifest > 0 ? scan(data, name, manifest) : undefined);
+  const sourceOffsets = crossGame ? MM_LINK_OFFSETS : age === 'adult' ? OOT_LINK_ADULT_OFFSETS : OOT_LINK_CHILD_OFFSETS;
+  const bottleHand = preparePlayerBottleHand(data, sourceOffsets,
+    processed ? undefined : name => manifest > 0 ? scan(data, name, manifest) : undefined);
 
   if (vanilla.length < size) {
     throw new Error(`Vanilla model for ${age} Link is too small`);
@@ -1108,8 +1044,8 @@ export function prepareOotModel(model: Uint8Array, vanilla: Uint8Array, age: Oot
         continue;
       }
 
-      const offset = scan(data, item, footerStart);
-      if (offset === -1) {
+      const offset = item === 'Bottle.Hand.L' ? bottleHand - BASE_OFFSET : scan(data, item, footerStart);
+      if (offset < 0) {
         missing.push(item);
       } else {
         offsets.set(item, offset);
@@ -1190,10 +1126,6 @@ export function prepareOotModel(model: Uint8Array, vanilla: Uint8Array, age: Oot
 
   if (!(processed && crossGame)) {
     correctSkeleton(data, skeleton, age);
-  }
-
-  if (processed && !crossGame) {
-    data = repairProcessedBottleHand(data, vanilla, age);
   }
 
   patchBadPlayerRenderModes(data);

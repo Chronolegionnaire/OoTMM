@@ -209,6 +209,82 @@ export function firstPersonArmParts(data: Uint8Array, game: 'oot' | 'mm', age: '
   };
 }
 
+type BottleHandLuts = {
+  LUT_DL_LHAND_BOTTLE: number;
+  LUT_DL_LFIST: number;
+  LUT_DL_LHAND: number;
+  LUT_DL_BOTTLE?: number;
+};
+
+function bottleListTarget(data: Uint8Array, address: number): number {
+  const seen = new Set<number>();
+  while ((address >>> 24) === 6) {
+    const offset = address & 0xffffff;
+    if (offset + 8 > data.length || seen.has(offset))
+      break;
+    if (bufReadU32BE(data, offset) !== 0xde010000)
+      return address;
+    seen.add(offset);
+    address = bufReadU32BE(data, offset + 4);
+  }
+  return 0;
+}
+
+function bottleHandIsEmpty(data: Uint8Array, address: number): boolean {
+  const pending = [address];
+  const seen = new Set<number>();
+  let budget = 8192;
+  while (pending.length) {
+    const target = pending.pop()!;
+    if ((target >>> 24) !== 6)
+      continue;
+    for (let offset = target & 0xffffff; offset + 8 <= data.length; offset += 8) {
+      if (--budget <= 0)
+        return false;
+      if (seen.has(offset) || data[offset] === 0xdf)
+        break;
+      seen.add(offset);
+      const op = data[offset];
+      if (op === 0xde) {
+        pending.push(bufReadU32BE(data, offset + 4));
+        if (data[offset + 1] === 1)
+          break;
+      } else if (op >= 0x02 && op <= 0x08) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export function preparePlayerBottleHand(data: Uint8Array, luts: BottleHandLuts,
+  manifestOffset?: (name: string) => number | undefined) {
+  function part(name: string, lut?: number) {
+    if (manifestOffset) {
+      const offset = manifestOffset(name);
+      return offset !== undefined && offset > 0 ? bottleListTarget(data, 0x06000000 | offset) : 0;
+    }
+    if (!lut || data[lut & 0xffffff] !== 0xde)
+      return 0;
+    return bottleListTarget(data, bufReadU32BE(data, (lut & 0xffffff) + 4));
+  }
+
+  const grip = part('Bottle.Hand.L', luts.LUT_DL_LHAND_BOTTLE);
+  const glass = part('Bottle', luts.LUT_DL_BOTTLE);
+  let target = grip;
+  if (!grip || grip === glass || bottleHandIsEmpty(data, grip)) {
+    const fist = part('Fist.L', luts.LUT_DL_LFIST);
+    target = fist && fist !== glass && !bottleHandIsEmpty(data, fist)
+      ? fist : part('Hand.L', luts.LUT_DL_LHAND) || part('Limb 15', luts.LUT_DL_LHAND);
+  }
+  if (!manifestOffset && target) {
+    const entry = luts.LUT_DL_LHAND_BOTTLE & 0xffffff;
+    bufWriteU32BE(data, entry, 0xde010000);
+    bufWriteU32BE(data, entry + 4, target);
+  }
+  return target;
+}
+
 export function ootPartMaterial(data: Uint8Array, root: number): number[] {
   let texture = false;
   let paletteMode = false;
@@ -922,7 +998,7 @@ const CROSS_GAME_PLAYER_PIECES = new Set<string>([
   'Waist','Thigh.R','Shin.R','Foot.R','Thigh.L','Shin.L','Foot.L',
   'Head','Hat','Collar','Shoulder.L','Forearm.L','Hand.L',
   'Shoulder.R','Forearm.R','Hand.R','Torso',
-  'Fist.L','Fist.R',
+  'Fist.L','Fist.R','Bottle.Hand.L',
 ]);
 
 export function isCrossGamePlayerPiece(name: string) {
@@ -931,7 +1007,8 @@ export function isCrossGamePlayerPiece(name: string) {
 
 export function crossGamePieceDefaultLimb(name: string): number | null {
   switch (name) {
-  case 'Fist.L': return 15;
+  case 'Fist.L':
+  case 'Bottle.Hand.L': return 15;
   case 'Fist.R': return 18;
   default: return null;
   }
