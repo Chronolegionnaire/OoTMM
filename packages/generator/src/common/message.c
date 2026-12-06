@@ -53,8 +53,7 @@ int Message_IsEnemyHintActive(PlayState* play)
     if (!(player->stateFlags1 & PLAYER_ACTOR_STATE_TALKING))
         return 0;
 
-    /* The player has the requested hint ID even before the textbox opens. */
-    u16 textId = player->actor.textId;
+    u16 textId = player->actor.messageId;
     if (play->msgCtx.msgMode != MSGMODE_NONE)
     {
 #if defined(GAME_OOT)
