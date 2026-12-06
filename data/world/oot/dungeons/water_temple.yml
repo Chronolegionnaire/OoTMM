@@ -15,15 +15,15 @@
     "Water Temple Compass Room": "(has_tunic_zora && can_hookshot_underwater) || (event(WATER_LEVEL_LOW) && (can_hookshot || climb_anywhere))"
     "Water Temple Dragon Room": "event(WATER_LEVEL_LOW) && has_goron_bracelet && can_dive_small && (can_use_sword || has_ranged_weapon || has_explosives_or_hammer)"
     "Water Temple Elevator": "(small_keys_water(5) && (can_hookshot || climb_anywhere)) || can_use_bow || can_use_din"
-    "Water Temple Corridor": "(can_longshot || can_use_ice_arrow_platforms || has_hover_boots || hookshot_anywhere) && can_hit_eye_switch && event(WATER_LEVEL_LOW)"
-    "Water Temple Waterfalls": "can_breathe_underwater && small_keys_water(4) && (can_longshot || can_use_ice_arrow_platforms || climb_anywhere || hookshot_anywhere) && (can_sink || event(WATER_LEVEL_LOW))"
+    "Water Temple Corridor": "(can_longshot || can_use_ice_arrow_platforms || has_hover_boots || can_form_deku || hookshot_anywhere) && can_hit_eye_switch && event(WATER_LEVEL_LOW)"
+    "Water Temple Waterfalls": "can_breathe_underwater && small_keys_water(4) && (can_longshot || can_use_ice_arrow_platforms || can_form_deku || climb_anywhere || hookshot_anywhere) && (can_sink || event(WATER_LEVEL_LOW))" #You can dolphin dive up over the spikes as just Zora. Needs to be accounted for somehow?
     "Water Temple Large Pit": "small_keys_water(4) && event(WATER_LEVEL_RESET)"
     "Water Temple Antichamber Room": "((can_longshot || can_use_ice_arrow_platforms || (trick(OOT_WATER_BOSSBOOTS) && is_adult && has_iron_boots && has_scale_bronze)) && event(WATER_LEVEL_RESET)) || climb_anywhere || longshot_anywhere"
     "Water Temple Cage Room": "can_breathe_underwater && event(WATER_LEVEL_LOW) && has_explosives && can_dive_small"
     "Water Temple Main Ledge": "(is_adult && has_hover_boots) || hookshot_anywhere"
   locations:
-    "Water Temple Pot Main Room Near Block 1": "event(WATER_LEVEL_LOW) || can_hookshot_underwater"
-    "Water Temple Pot Main Room Near Block 2": "event(WATER_LEVEL_LOW) || can_hookshot_underwater"
+    "Water Temple Pot Main Room Near Block 1": "event(WATER_LEVEL_LOW) || can_hookshot_underwater || can_form_zora"
+    "Water Temple Pot Main Room Near Block 2": "event(WATER_LEVEL_LOW) || can_hookshot_underwater || can_form_zora"
     "Water Temple Pot Main Room Near Boss 1": "((can_longshot || can_use_ice_arrow_platforms) && event(WATER_LEVEL_RESET)) || climb_anywhere"
     "Water Temple Pot Main Room Near Boss 2": "((can_longshot || can_use_ice_arrow_platforms) && event(WATER_LEVEL_RESET)) || climb_anywhere"
 
@@ -43,8 +43,8 @@
     WATER_LEVEL_LOW: "song_event(0x0b)"
   locations:
     "Water Temple Bombable Chest": "(event(WATER_LEVEL_MIDDLE) || (event(WATER_LEVEL_LOW) && (climb_anywhere || longshot_anywhere))) && has_explosives"
-    "Water Temple Pot Ruto Room 1": "event(WATER_LEVEL_LOW) || can_hookshot_underwater"
-    "Water Temple Pot Ruto Room 2": "event(WATER_LEVEL_LOW) || can_hookshot_underwater"
+    "Water Temple Pot Ruto Room 1": "event(WATER_LEVEL_LOW) || can_hookshot_underwater || can_form_zora"
+    "Water Temple Pot Ruto Room 2": "event(WATER_LEVEL_LOW) || can_hookshot_underwater || can_form_zora"
 
 "Water Temple Map Room":
   dungeon: Water
@@ -74,7 +74,7 @@
 "Water Temple Under Center":
   dungeon: Water
   locations:
-    "Water Temple Under Center": "can_hookshot_underwater && has_tunic_zora_strict && soul_enemy(SOUL_ENEMY_SPIKE) && soul_shell_blade"
+    "Water Temple Under Center": "((can_hookshot_underwater && has_tunic_zora_strict) || can_form_zora) && soul_enemy(SOUL_ENEMY_SPIKE) && soul_shell_blade"
 
 "Water Temple Compass Room":
   dungeon: Water
@@ -89,7 +89,7 @@
   exits:
     "Water Temple Dragon Room Ledge": "climb_anywhere || hookshot_anywhere"
   locations:
-    "Water Temple Dragon Chest": "can_hookshot_underwater"
+    "Water Temple Dragon Chest": "can_hookshot_underwater || can_form_zora"
 
 "Water Temple Elevator":
   dungeon: Water
@@ -112,7 +112,7 @@
 "Water Temple Blocks":
   dungeon: Water
   exits:
-    "Water Temple Waterfalls Ledge": "(has_explosives && has_goron_bracelet) || climb_anywhere || hookshot_anywhere"
+    "Water Temple Waterfalls Ledge": "(has_explosives && has_goron_bracelet) ||  climb_anywhere || hookshot_anywhere"
   locations:
     "Water Temple Pot Blocks Room 1": "true"
     "Water Temple Pot Blocks Room 2": "true"
