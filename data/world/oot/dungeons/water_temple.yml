@@ -112,7 +112,7 @@
 "Water Temple Blocks":
   dungeon: Water
   exits:
-    "Water Temple Waterfalls Ledge": "(has_explosives && has_goron_bracelet) ||  climb_anywhere || hookshot_anywhere"
+    "Water Temple Waterfalls Ledge": "(has_explosives && has_goron_bracelet) || climb_anywhere || hookshot_anywhere"
   locations:
     "Water Temple Pot Blocks Room 1": "true"
     "Water Temple Pot Blocks Room 2": "true"
