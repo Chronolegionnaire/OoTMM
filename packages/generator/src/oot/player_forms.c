@@ -498,7 +498,7 @@ static int useMovementMask(PlayState* play, Player* player, Input* input)
 void OotForm_BeforeUpdate(PlayState* play, Player* player, Input* input)
 {
     u8 item = OotPlayerForm();
-    player->goronShellHit = 0;
+    player->formBodyCollision = PLAYER_FORM_BODY_NORMAL;
     gOotFormAimCamera = NULL;
     if (player->stateFlags2 & PLAYER_STATE2_GRABBED)
         sFastHold = 0;

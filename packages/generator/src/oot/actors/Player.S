@@ -613,10 +613,10 @@ PATCH_START 0x80853c70
 .int 0
 PATCH_END
 
-/* MM checks the Goron's attacking cylinder alongside the two melee quads.
+/* MM checks the Deku and Goron attack cylinders alongside the two melee quads.
  * Forced knockback and shield bounces have already been handled here. */
 PATCH_START 0x80836828
-  lb      t9, 0x0853(s0)       /* Player.goronShellHit */
+  lb      t9, 0x0853(s0)       /* Player.formBodyCollision */
   bltz    t9, .+0x1c          /* skip damage */
    lbu    t7, 0x04e4(s0)       /* meleeWeaponQuads[0].base.atFlags */
   lbu     t9, 0x0564(s0)       /* meleeWeaponQuads[1].base.atFlags */

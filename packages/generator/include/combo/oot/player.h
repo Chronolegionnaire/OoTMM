@@ -299,7 +299,7 @@ typedef struct Player
     float           unk_85C;
     s16             unk_860;
     u8              drawGiId;
-    s8              goronShellHit;
+    s8              formBodyCollision;
     float           unk_864;
     float           unk_868;
     float           unk_86C;
@@ -364,7 +364,13 @@ typedef enum
 } PlayerHitResponse;
 
 _Static_assert(sizeof(Player) == 0xa84, "Player size is wrong");
-ASSERT_OFFSET(Player, goronShellHit, 0x853);
+enum
+{
+    PLAYER_FORM_BODY_ATTACK_HIT = -1,
+    PLAYER_FORM_BODY_NORMAL = 0,
+    PLAYER_FORM_BODY_GORON_SHELL = 1,
+};
+ASSERT_OFFSET(Player, formBodyCollision, 0x853);
 
 ASSERT_OFFSET(Player, currentTunic,       0x13c);
 ASSERT_OFFSET(Player, heldItemButton,     0x140);

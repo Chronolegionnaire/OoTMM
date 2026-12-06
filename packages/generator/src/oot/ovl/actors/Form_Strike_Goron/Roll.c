@@ -193,7 +193,8 @@ void Form_UpdateGoronRoll(FormCombatActor* combat, PlayState* play, Player* play
     Actor* actor = &player->actor;
     FormStrike* strike = (FormStrike*)combat;
     if (state->rolling)
-        player->goronShellHit = ((strike->attack.base.atFlags | strike->pound.base.atFlags) & AT_HIT) ? -1 : 1;
+        player->formBodyCollision = ((strike->attack.base.atFlags | strike->pound.base.atFlags) & AT_HIT) ?
+            PLAYER_FORM_BODY_ATTACK_HIT : PLAYER_FORM_BODY_GORON_SHELL;
     strike->attack.base.atFlags &= ~AT_HIT;
     strike->pound.base.atFlags &= ~AT_HIT;
     combat->roll = state;

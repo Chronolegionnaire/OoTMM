@@ -31,6 +31,14 @@ static int guardBlocked(FormStrike* this, PlayState* play)
 static void combatInput(Actor* actor, PlayState* play, Player* p, Input* input)
 {
     FormStrike* this = (FormStrike*)actor;
+#if FORM_MASK == ITEM_OOT_FORM_DEKU
+    if (this->attack.base.atFlags & AT_HIT)
+    {
+        if (input && (this->base.action == FORM_ACTION_DEKU_SPIN || this->base.action == FORM_ACTION_LAUNCH))
+            p->formBodyCollision = PLAYER_FORM_BODY_ATTACK_HIT;
+        this->attack.base.atFlags &= ~AT_HIT;
+    }
+#endif
     this->base.spinEffects = 0;
     u8 form = FORM_MASK;
     if (form == ITEM_OOT_FORM_ZORA && input && p->equippedItemAction == PLAYER_IA_NONE &&

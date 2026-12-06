@@ -782,12 +782,15 @@ static void flowerDust(PlayState* play, Player* p, int launch)
                        launch ? 500 : 140, launch ? 0 : 23, launch ? 8 : 15, 0);
 }
 
-static void flowerLaunchHit(FormStrike* this, PlayState* play, Player* p)
+static void dekuBodyAttack(FormStrike* this, PlayState* play, Player* p, u32 flags, u8 mmAttack, s16 radius, u8 power)
 {
+    if (p->invincibilityTimer > 0 || (p->stateFlags1 & (PLAYER_STATE1_DEAD | PLAYER_STATE1_26)) ||
+        (p->stateFlags2 & PLAYER_STATE2_14))
+        return;
     f32 feet = .5f * (p->bodyPartsPos[PLAYER_BODYPART_L_FOOT].y + p->bodyPartsPos[PLAYER_BODYPART_R_FOOT].y);
     f32 head = p->bodyPartsPos[PLAYER_BODYPART_HEAD].y + 10.f;
     f32 dy = p->actor.world.pos.y - p->actor.prevPos.y;
-    hit(this, play, p, DMG_HAMMER_JUMP, 17, 20, fabsf(head - feet), 0.f, 2);
+    hit(this, play, p, flags, mmAttack, radius, fabsf(head - feet), 0.f, power);
     this->attack.dim.pos.y = dy + MIN(head, feet);
 }
 
@@ -815,7 +818,7 @@ static void flower(FormStrike* this, PlayState* play, Player* p, Input* input)
             a->minVelocityY = -20.f;
             a->gravity = -5.5f;
             flowerDust(play, p, 1);
-            flowerLaunchHit(this, play, p);
+            dekuBodyAttack(this, play, p, DMG_HAMMER_JUMP, 17, 20, 2);
         }
         else
         {
@@ -867,7 +870,7 @@ static void flower(FormStrike* this, PlayState* play, Player* p, Input* input)
             Actor_SetScale(a, .01f);
             this->base.action = FORM_ACTION_LAUNCH;
             this->timer = 0;
-            flowerLaunchHit(this, play, p);
+            dekuBodyAttack(this, play, p, DMG_HAMMER_JUMP, 17, 20, 2);
             return;
         }
     }
@@ -1102,13 +1105,9 @@ static int Form_RunDekuSpin(FormCombatActor* combat, PlayState* play, Player* p)
         ((void (*)(Player*, PlayState*))OverlayAddr(0x8083b004))(p, play);
         combat->spinEffects = 1;
     }
-    else if (p->invincibilityTimer <= 0 && !(p->stateFlags2 & PLAYER_STATE2_14))
+    else
     {
-        f32 dy = p->actor.world.pos.y - p->actor.prevPos.y;
-        f32 feet = dy + .5f * (p->bodyPartsPos[PLAYER_BODYPART_L_FOOT].y + p->bodyPartsPos[PLAYER_BODYPART_R_FOOT].y);
-        f32 head = dy + p->bodyPartsPos[PLAYER_BODYPART_HEAD].y + 10.f;
-        hit(this, play, p, DMG_DEKU_STICK, 15, 30, fabsf(head - feet), 0.f, 1);
-        this->attack.dim.pos.y += (s16)(MIN(feet, head) - p->actor.world.pos.y);
+        dekuBodyAttack(this, play, p, DMG_DEKU_STICK, 15, 30, 1);
     }
     return 1;
 }
