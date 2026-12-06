@@ -564,6 +564,9 @@ static Vec3f Bat_FormationTarget(EnemyGomessBat* bat, PlayState* play, Vec3f* ce
 
 static void Bat_Update(Actor* actor, PlayState* play)
 {
+    if (Message_IsEnemyHintActive(play))
+        return;
+
     EnemyGomessBat* bat = (EnemyGomessBat*)actor;
     Actor* parent = actor->parent;
     if (!parent || !parent->update)

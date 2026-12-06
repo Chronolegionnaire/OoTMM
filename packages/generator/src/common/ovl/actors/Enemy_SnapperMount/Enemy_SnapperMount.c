@@ -215,6 +215,9 @@ static void Mount_Defeat(EnemySnapperMount* mount, PlayState* play)
 
 static void Mount_Update(Actor* actor, PlayState* play)
 {
+    if (Message_IsEnemyHintActive(play))
+        return;
+
     EnemySnapperMount* mount = (EnemySnapperMount*)actor;
     if (mount->mode == SNAPPER_MOUNT_DEFEAT)
     {

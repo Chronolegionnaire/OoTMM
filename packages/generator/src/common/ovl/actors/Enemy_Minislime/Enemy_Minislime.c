@@ -514,6 +514,9 @@ static void Minislime_UpdateGroundMotion(EnemyMinislime* slime, PlayState* play)
 
 static void Minislime_Update(Actor* actor, PlayState* play)
 {
+    if (Message_IsEnemyHintActive(play))
+        return;
+
     EnemyMinislime* slime = (EnemyMinislime*)actor;
     if (!slime->owner || !slime->owner->update || slime->owner->room != actor->room)
     {

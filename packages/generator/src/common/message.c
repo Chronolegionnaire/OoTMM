@@ -47,6 +47,25 @@ void Message_FindMessageNES(PlayState* play, u16 textId);
 
 static EnemyHintRange* sEnemyHints;
 
+int Message_IsEnemyHintActive(PlayState* play)
+{
+    Player* player = GET_PLAYER(play);
+    if (!(player->stateFlags1 & PLAYER_ACTOR_STATE_TALKING))
+        return 0;
+
+    /* The player has the requested hint ID even before the textbox opens. */
+    u16 textId = player->actor.textId;
+    if (play->msgCtx.msgMode != MSGMODE_NONE)
+    {
+#if defined(GAME_OOT)
+        textId = play->msgCtx.textId;
+#else
+        textId = play->msgCtx.currentTextId;
+#endif
+    }
+    return (textId & 0xff00) == FAIRY_TEXT_BASE;
+}
+
 EnemyHintRange* comboEnemyHintRanges(void)
 {
     if (!sEnemyHints)

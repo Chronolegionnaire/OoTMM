@@ -600,6 +600,8 @@ static void enemyActorDestroy(Actor* actor, PlayState* play)
 
 static void enemyActorUpdate(Actor* actor, PlayState* play)
 {
+    if (Message_IsEnemyHintActive(play))
+        return;
     enemyActorCallback(actor, play, 2);
 }
 

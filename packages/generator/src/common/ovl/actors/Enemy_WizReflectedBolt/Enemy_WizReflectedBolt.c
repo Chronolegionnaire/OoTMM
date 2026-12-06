@@ -27,6 +27,9 @@ static void WizBolt_Destroy(Actor* actor, PlayState* play)
 
 static void WizBolt_Update(Actor* actor, PlayState* play)
 {
+    if (Message_IsEnemyHintActive(play))
+        return;
+
     WizReflectedBolt* bolt = (WizReflectedBolt*)actor;
     f32 scale = actor->scale.x;
     if (!bolt->timer)
