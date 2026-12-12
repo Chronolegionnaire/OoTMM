@@ -6090,10 +6090,37 @@ static void Slime_Rise(StandaloneSlime* slime)
     Math_StepToF(&actor->world.pos.y, targetY, slime->riseVelocity);
 }
 
+static void Slime_CheckDrop(Actor* actor, PlayState* play, f32 lower)
+{
+    Vec3f from = actor->prevPos;
+    Vec3f to = actor->world.pos;
+    from.y -= lower;
+    to.y -= lower;
+    if (to.y >= from.y || (actor->floorPoly && to.y <= actor->floorHeight))
+        return;
+
+    Vec3f hit;
+    CollisionPoly* poly;
+    s32 bgId;
+    if (!BgCheck_EntityLineTest1(&play->colCtx, &from, &to, &hit, &poly, 0, 1, 0, 1, &bgId))
+        return;
+
+    actor->floorPoly = poly;
+    actor->floorBgId = bgId;
+    actor->floorHeight = hit.y;
+    actor->world.pos = hit;
+    actor->world.pos.y += lower;
+    actor->velocity.y = 0.f;
+    actor->bgCheckFlags &= ~BGCHECKFLAG_GROUND_LEAVE;
+    actor->bgCheckFlags |= BGCHECKFLAG_GROUND | BGCHECKFLAG_GROUND_TOUCH;
+}
+
 static void Slime_ConstrainHeight(StandaloneSlime* slime, PlayState* play)
 {
     StandaloneDuel* duel = &slime->duel;
     Actor* actor = &duel->actor;
+    if (duel->phase == DUEL_APPROACH && slime->waitingForShatterLanding)
+        Slime_CheckDrop(actor, play, 0.f);
     if (duel->phase < SLIME_RISE || duel->phase > SLIME_FROZEN || duel->phase == SLIME_GRAB)
         return;
     if (duel->phase == SLIME_CEILING || (duel->phase == SLIME_FALL && slime->dropWarningActive))
@@ -6104,6 +6131,7 @@ static void Slime_ConstrainHeight(StandaloneSlime* slime, PlayState* play)
     {
         lower = MAX(0.f, -slime->frozenMinY * slime->shellScaleY - slime->shellOffsetY);
         upper = MAX(0.f, slime->frozenMaxY * slime->shellScaleY + slime->shellOffsetY);
+        Slime_CheckDrop(actor, play, lower);
     }
     if (lower <= 0.f && upper <= 0.f)
         return;
