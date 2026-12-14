@@ -171,8 +171,9 @@ static void dmaReadRaw(u32 source, void* destination, u32 size)
         return;
     if ((source & 0xfc000000) == 0x40000000)
     {
-        External_Read(source, destination, size);
-        return;
+        source = External_Read(source, destination, size);
+        if (!source)
+            return;
     }
     if (!(((u32)destination & 7) | (source & 1) | (size & 1)))
     {

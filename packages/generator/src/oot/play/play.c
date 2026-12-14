@@ -1,6 +1,7 @@
 #include <combo.h>
 #include <combo/enemy.h>
 #include <combo/audio.h>
+#include <combo/external.h>
 #include <combo/checks.h>
 #include <combo/config.h>
 #include <combo/context.h>
@@ -607,7 +608,9 @@ void hookPlay_Init(PlayState* play)
     eventFixes(play);
     masterSwordFix(play);
 
+    External_SetLoading(1);
     Play_Init(play);
+    External_SetLoading(0);
     Play_AfterInit(play);
 
     if (!g.customKeep)

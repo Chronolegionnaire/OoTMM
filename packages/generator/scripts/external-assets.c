@@ -161,6 +161,23 @@ static uint32_t cfg, key, ncmd, response, pos, reading, completed;
 static uint32_t bootMapped, initPolls, tokenPolls, blockLength, badToken, badEcho;
 static uint8_t bytes[6], block[512];
 
+#define CACHE_ADDR 0x13f90000
+static uint8_t cache[4096];
+static uint32_t dmaDst, dmaCount;
+static void cardDma(uint32_t dst, uint32_t count)
+{
+    assert(count == 4 && (dst == CACHE_ADDR || dst == CACHE_ADDR + 2048));
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        uint8_t* dest = cache + (dst - CACHE_ADDR) + i * 512;
+        if (!i && !sc)
+            memcpy(dest, block, 512);
+        else
+            assert(sector(lba + i, dest));
+    }
+    pos = 520;
+}
+
 static void sdCommand(uint32_t value)
 {
     if (ncmd == 0 && (value & 255) == 255)
@@ -345,6 +362,11 @@ void Pack_RegWrite(uint32_t address, uint32_t value)
             irq = 0;
         active = value == 0xc0000000;
         break;
+    case 0x1f808008: dmaDst = value + PACK_CART; break;
+    case 0x1f80800c: cardDma(dmaDst, value); break;
+    case 0x08040008: dmaCount = value + 1; break;
+    case 0x0804000c: dmaDst = (value << 11) + PACK_CART; break;
+    case 0x08040014: assert(value == 1); cardDma(dmaDst, dmaCount); break;
     case 0x1fff0004: data = value; break;
     case 0x1fff0008: batchSize = value; break;
     case 0x1f808004: case 0x08040020:
@@ -368,6 +390,11 @@ void Pack_RegWrite(uint32_t address, uint32_t value)
             sdCommand(value);
         break;
     case 0x1fff0000:
+        if (value == 's' && data != 0x1ffe0000)
+        {
+            cardDma(data, batchSize);
+            break;
+        }
         assert(value == 'i' || value == 'I' || (value == 's' && data == 0x1ffe0000));
         if (value == 'I')
             lba = data;
@@ -479,6 +506,16 @@ static void checkRanges(void)
     assert(!Pack_ReadSdRange(bytes, PACK_DISK_BYTES - 1, 2));
     if (cart)
         assert(!key && !reading && completed == reads);
+    polls = 0;
+    memset(cache, 0xcc, sizeof(cache));
+    assert(!Pack_CardCache(CACHE_ADDR + 16, PACK_OFFSET - 512, 2048));
+    int direct = Pack_CardCache(CACHE_ADDR, PACK_OFFSET - 512, sizeof(cache));
+    assert(direct == (sc || cart->bus != ED_SPI));
+    if (direct)
+        assert(!memcmp(cache + 512, record, sizeof(record)));
+    else
+        assert(cache[0] == 0xcc);
+    assert(!key && !reading);
 }
 
 int main(void)

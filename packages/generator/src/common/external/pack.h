@@ -38,9 +38,12 @@ typedef struct
 
 int Pack_Validate(const PackBuffer* buf, const uint8_t* descriptor);
 int Pack_ReadFat32(PackBuffer* buf, const uint8_t* descriptor, ReadSectors read);
+typedef int (*ReadCartSectors)(uint32_t lba, uint32_t address, uint32_t count);
+int Pack_ReadSdCart(uint32_t address, uint32_t offset, uint32_t length, ReadCartSectors read);
 int Pack_ReadSdRange(uint8_t* dst, uint32_t offset, uint32_t length);
 int Pack_Locate(uint32_t offset, PackBlock* block);
 void Pack_InitCrc(PackBuffer* buf);
+uint32_t Pack_CrcUpdate(uint32_t crc, const uint8_t* p, uint32_t size);
 uint32_t Pack_Crc(const uint8_t* p, uint32_t size);
 
 #endif

@@ -130,13 +130,9 @@ export type RomFile = {
   vram?: { [k in Game]?: [number, number] };
   alias?: RomFile;
   dma?: DmaDataRecord;
-  external?: boolean;
   externalAddress?: number;
-  voiceRanges?: { start: number; size: number }[];
-  voiceRateCap?: number;
   externalSamples?: Map<number, Uint8Array>;
   sequenceBank?: number;
-  menuMusic?: 'title' | 'fileSelect';
 };
 
 type AddFileArgs = Omit<RomFile, 'injected'>;
@@ -152,6 +148,7 @@ export class RomBuilder {
   private files: RomFile[];
   private out: Uint8Array;
   private paddr: number;
+  private cacheSize = 0;
   private vaddr: number;
   private dma: { oot: DmaData; mm: DmaData; };
 
@@ -166,6 +163,13 @@ export class RomBuilder {
       oot: new DmaData(new Uint8Array(CONFIG.oot.dmaCount * 0x10)),
       mm: new DmaData(new Uint8Array(CONFIG.mm.dmaCount * 0x10)),
     };
+  }
+
+  reserveSceneCache(size: number) {
+    if (!this.externalAssets || this.metaOffset !== ROM_META || !size || size > 0x50000 ||
+        (size & 0x7ff) || this.paddr > this.metaOffset - size)
+      throw new Error('Invalid cartridge cache reservation');
+    this.cacheSize = size;
   }
 
   currentPaddr() {
@@ -234,13 +238,13 @@ export class RomBuilder {
       files,
       extraDma,
       total,
-      headroom: this.metaOffset - total,
+      headroom: this.metaOffset - this.cacheSize - total,
     };
   }
 
   private addPaddr(size: number, name?: string) {
     const end = this.paddr + size;
-    const limit = this.metaOffset;
+    const limit = this.metaOffset - this.cacheSize;
     if (end > limit) {
       if (!this.externalAssets)
         throw new RomCapacityError();
@@ -420,7 +424,7 @@ export class RomBuilder {
         await this.inject(file);
     }
 
-    let room = this.metaOffset - this.paddr - custom.length * 16;
+    let room = this.metaOffset - this.cacheSize - this.paddr - custom.length * 16;
     const costs = new Map<RomFile, number>();
     for (const file of preferred) {
       if (file.injected)
@@ -482,6 +486,10 @@ export class RomBuilder {
     bufWriteU32BE(meta, 0x0c, payloadOot.data.length);
     bufWriteU32BE(meta, 0x10, payloadMm.paddr!);
     bufWriteU32BE(meta, 0x14, payloadMm.data.length);
+    if (this.cacheSize) {
+      bufWriteU32BE(meta, 0x18, 0x4f454333);
+      bufWriteU32BE(meta, 0x1c, this.cacheSize);
+    }
     this.out.set(meta, this.metaOffset);
 
     /* Patch rom header */

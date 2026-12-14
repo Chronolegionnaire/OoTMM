@@ -2,6 +2,7 @@
 #include <combo/enemy.h>
 #include <combo/enemy_room_models.h>
 #include <combo/audio.h>
+#include <combo/external.h>
 #include <combo/checks.h>
 #include <combo/config.h>
 #include <combo/context.h>
@@ -703,7 +704,9 @@ void hookPlay_Init(PlayState* play)
 
     Play_FixupSpawnTime();
     MmEquipment_PrimeNativeEquips();
+    External_SetLoading(1);
     Play_Init(play);
+    External_SetLoading(0);
     Play_AfterInit(play);
     sDoorArrival = 0;
 

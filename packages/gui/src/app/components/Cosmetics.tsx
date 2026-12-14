@@ -470,7 +470,8 @@ export function AssetDiskOption() {
         <details>
           <summary className="cursor-pointer">Playing with an asset disk</summary>
           <p className="mt-2">
-            Streaming is experimental. On a compatible emulator, configure the Japanese 64DD IPL and load the ROM with the disk.
+            The game reads the disk at startup and while loading scenes. It automatically uses cartridge memory when available and falls back to RAM.
+            Player forms and voices stay in the ROM. On a compatible emulator, configure the Japanese 64DD IPL and load the ROM with the disk.
           </p>
           <p className="mt-2">
             On EverDrive-64 (v1, v2, v2.5, v3, X5 or X7), ED64Plus, Super 64 or SummerCart64,

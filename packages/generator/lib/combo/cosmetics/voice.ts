@@ -695,7 +695,6 @@ type VoiceIdentityCache = {
 };
 
 type PatchState = {
-  external?: boolean;
   decoded: Map<PlayerVoiceClip, DecodedVoice>;
   sampleBanks: Map<string, SampleBankContext>;
   storagePools: Map<string, SampleBankStoragePool>;
@@ -1242,7 +1241,7 @@ function originalVoicePayload(bank: PrivateVoiceBank, start: number, end: number
   return payload;
 }
 
-function privateVoiceLayout(bank: PrivateVoiceBank, replacements: ReadonlyMap<number, VoiceStoragePayload>, external = false) {
+function privateVoiceLayout(bank: PrivateVoiceBank, replacements: ReadonlyMap<number, VoiceStoragePayload>) {
   if (!bank.samples)
     throw new Error('Private voice samples were not captured');
   type Part = { payload: VoiceStoragePayload; headers: { sample: number; offset: number }[] };
@@ -1290,8 +1289,6 @@ function privateVoiceLayout(bank: PrivateVoiceBank, replacements: ReadonlyMap<nu
       target = { payload, start: end };
       stored.push(target);
       end += payload.size;
-      if (external)
-        end = alignUp(end + 0x1000, 16);
       if (payload.data) {
         const hash = payload.hash ??= hashBytes(payload.data);
         const bucket = bytes.get(hash) ?? [];
@@ -1323,7 +1320,7 @@ function finalizePrivateVoiceBanks(builder: RomBuilder, state: PatchState) {
       }
       replacements.set(sample, payload);
     }
-    const layout = privateVoiceLayout(bank, replacements, state.external);
+    const layout = privateVoiceLayout(bank, replacements);
     const planned = state.plannedPrivateSizes?.get(bank.key);
     if (planned !== undefined && layout.size > planned)
       throw new Error('Compacted voice bank exceeded its planned storage');
@@ -1345,12 +1342,6 @@ function finalizePrivateVoiceBanks(builder: RomBuilder, state: PatchState) {
     for (const [sample, start] of layout.offsets)
       bufWriteU32BE(bank.context.font, sample + 4, start);
     builder.replaceFileData(bank.fileName, data);
-    if (builder.externalAssets) {
-      const file = builder.fileByNameRequired(bank.fileName);
-      file.external = true;
-      file.voiceRateCap = state.globalRateCap;
-      file.voiceRanges = layout.stored.map(({ start, payload }) => ({ start, size: payload.size }));
-    }
     bufWriteU32BE(bank.audioTable, bank.bankId * 0x10 + 4, data.length);
   }
 }
@@ -3256,7 +3247,7 @@ function globalVoiceRateCheck(
   let budgetCost = 0;
   const plannedSizes = new Map<string, number>();
   for (const bank of state.privateVoiceBanks.values()) {
-    const layout = privateVoiceLayout(bank, replacements.get(bank.key) ?? new Map(), state.external);
+    const layout = privateVoiceLayout(bank, replacements.get(bank.key) ?? new Map());
     plannedSizes.set(bank.key, layout.size);
     budgetCost += layout.size;
   }
@@ -3617,7 +3608,6 @@ export async function patchPlayerVoices(
     return false;
 
   const state: PatchState = {
-    external: builder.externalAssets,
     decoded: new Map(),
     sampleBanks: new Map(),
     storagePools: new Map(),

@@ -27,10 +27,14 @@ void Pack_InitCrc(PackBuffer* buf)
 
 uint32_t Pack_Crc(const uint8_t* p, uint32_t size)
 {
-    uint32_t crc = ~0u;
+    return ~Pack_CrcUpdate(~0u, p, size);
+}
+
+uint32_t Pack_CrcUpdate(uint32_t crc, const uint8_t* p, uint32_t size)
+{
     while (size--)
         crc = (crc >> 8) ^ sCrc[(crc ^ *p++) & 255];
-    return ~crc;
+    return crc;
 }
 
 int Pack_Validate(const PackBuffer* buf, const uint8_t* descriptor)
@@ -248,10 +252,12 @@ int Pack_ReadFat32(PackBuffer* buf, const uint8_t* descriptor, ReadSectors read)
     return found;
 }
 
-int Pack_ReadSdRange(uint8_t* dst, uint32_t offset, uint32_t length)
+static int readRange(uint8_t* dst, uint32_t offset, uint32_t length, uint32_t cart, ReadCartSectors direct)
 {
     Volume* v = &sVolume;
     if (!sFirst || offset >= PACK_DISK_BYTES || length > PACK_DISK_BYTES - offset)
+        return 0;
+    if (direct && (v->spc < 4 || ((offset | cart | length) & 2047)))
         return 0;
     v->budget = 4096;
     uint32_t stride = PACK_SEEK_STEP / 512 / v->spc;
@@ -293,6 +299,15 @@ int Pack_ReadSdRange(uint8_t* dst, uint32_t offset, uint32_t length)
         uint32_t n = count * 512 - skip;
         if (n > length)
             n = length;
+        if (direct)
+        {
+            if (!direct(firstSector(v, sCluster) + within, cart, count))
+                return 0;
+            offset += n;
+            cart += n;
+            length -= n;
+            continue;
+        }
         uint8_t* data = n >= 512 ? dst : v->buf->directory;
         if (!readSectors(v, firstSector(v, sCluster) + within, data, count))
             return 0;
@@ -304,4 +319,14 @@ int Pack_ReadSdRange(uint8_t* dst, uint32_t offset, uint32_t length)
         length -= n;
     }
     return 1;
+}
+
+int Pack_ReadSdRange(uint8_t* dst, uint32_t offset, uint32_t length)
+{
+    return readRange(dst, offset, length, 0, 0);
+}
+
+int Pack_ReadSdCart(uint32_t address, uint32_t offset, uint32_t length, ReadCartSectors read)
+{
+    return readRange(0, offset, length, address, read);
 }

@@ -55,7 +55,7 @@ void Audio_NightScene(PlayState* play)
     sSceneTrack = 0;
     sSceneBgm = play->sceneSequences.seqId;
     sPending = 0;
-    if (gNightBgm && sSceneBgm > 1 && sSceneBgm <= NA_BGM_NO_MUSIC)
+    if (gNightBgm && gSaveContext.gameMode == GAMEMODE_NORMAL && sSceneBgm > 1 && sSceneBgm <= NA_BGM_NO_MUSIC)
     {
         for (int i = 0; i < ARRAY_COUNT(sNightTracks) && sNightTracks[i].id; ++i)
         {
@@ -76,10 +76,8 @@ void Audio_NightScene(PlayState* play)
         play->sceneSequences.ambienceId = 0x13;
 #endif
     }
-    u8 seq = sRoute ? (u8)sRoute : sSceneBgm;
-    if ((sRoute || (seq > 1 && seq < NA_BGM_NO_MUSIC)) &&
-        gSaveContext.seqId == (u8)NA_BGM_DISABLED && Audio_GetActiveSeqId(0) == 0xffff)
-        Audio_PreloadSequence(seq, 0);
+    if (sSceneTrack)
+        Audio_PreloadSequence(sSceneTrack);
 }
 
 u32 Audio_ResolveSceneSequence(u32 seqId, u32 playerIndex)
@@ -94,7 +92,6 @@ u32 Audio_ResolveSceneSequence(u32 seqId, u32 playerIndex)
         sPlaying = route;
     }
     Audio_SetLoadingSequenceId(seqId);
-    Audio_PreloadSequence(seqId, playerIndex);
     return seqId;
 }
 

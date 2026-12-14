@@ -27,7 +27,7 @@ static int commands, stops;
 static void Audio_SetLoadingSequenceId(u32 seq) { loading = seq; }
 static int preloads;
 static u32 lastPreload;
-static void Audio_PreloadSequence(u32 seq, u32 player) { assert(player < 5); ++preloads; lastPreload = seq; }
+static void Audio_PreloadSequence(u32 seq) { ++preloads; lastPreload = seq; }
 static u16 Audio_GetActiveSeqId(int player) { assert(!player); return active; }
 static void queue(u8 seq) { ++commands; active = seq; }
 #ifdef GAME_OOT
@@ -51,6 +51,7 @@ int main(void)
     assert(!entries[2].size);
     play.sceneSequences.seqId = active = 2;
     Audio_NightScene(&play);
+    assert(preloads == 1 && lastPreload == 0x82);
     assert(Audio_ResolveSceneSequence(active, 0) == 2);
     gSave.isNight = 1;
     Audio_UpdateNightMusic(&play);
@@ -94,23 +95,24 @@ int main(void)
     Audio_NightScene(&play);
     assert(Audio_ResolveSceneSequence(active, 0) == active);
     gNightBgm = 1;
-    preloads = 0;
-    active = 0xffff;
+    int before = preloads;
+    gSaveContext.gameMode = 1;
     Audio_NightScene(&play);
-    assert(preloads == 0);
-    gSaveContext.seqId = 0xff;
-    active = 0x21;
+    assert(preloads == before);
+    gSaveContext.gameMode = GAMEMODE_NORMAL;
     Audio_NightScene(&play);
-    assert(preloads == 0);
-    active = 0xffff;
-    Audio_NightScene(&play);
-    assert(preloads == 1 && lastPreload == 0x83);
+    assert(preloads == before + 1 && lastPreload == 0x83);
     gSave.isNight = 0;
-    play.sceneSequences.seqId = 0x3f;
+    play.sceneSequences.seqId = active = 0x3f;
     Audio_NightScene(&play);
-    assert(preloads == 2 && lastPreload == 0x3f);
-    play.sceneSequences.seqId = NA_BGM_NO_MUSIC;
-    Audio_NightScene(&play);
-    assert(preloads == 2);
+    assert(preloads == before + 2 && lastPreload == 0x83);
+    for (int i = 0; i < 128; ++i)
+    {
+        gSave.isNight ^= 1;
+        Audio_UpdateNightMusic(&play);
+        Audio_ResolveSceneSequence(0x3f, 0);
+        Audio_ResolveSceneSequence(0x21, 1);
+    }
+    assert(preloads == before + 2);
     return 0;
 }

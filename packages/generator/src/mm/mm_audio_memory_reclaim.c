@@ -51,14 +51,15 @@ static int Audio_ReclaimHeapTail(u32 bytes)
     return 1;
 }
 
-static int sReclaimed;
+static u32 sReclaimed;
 
 void* External_ReserveAudio(u32 size)
 {
-    if (MM_AUDIO_HEAP_SIZE != 0x137f00u || !Audio_ReclaimHeapTail(MM_AUDIO_RECLAIM + size))
+    u32 bytes = sReclaimed ? size : MM_AUDIO_RECLAIM + size;
+    if (MM_AUDIO_HEAP_SIZE != 0x137f00u - sReclaimed || !Audio_ReclaimHeapTail(bytes))
         return NULL;
-    sReclaimed = 1;
-    return (void*)(MM_AUDIO_HEAP_END - MM_AUDIO_RECLAIM - size);
+    sReclaimed += bytes;
+    return (void*)(MM_AUDIO_HEAP_END - sReclaimed);
 }
 
 static void SystemHeap_InitMemoryReclaim(void* start, size_t size)

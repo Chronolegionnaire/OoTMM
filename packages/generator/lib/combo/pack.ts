@@ -302,9 +302,10 @@ export async function pack(args: PackArgs): Promise<PackOutput> {
       if (animations)
         log?.(`Pack: Address-preserving animation dedupe saved ${animations.savedBytes.toLocaleString()} bytes (${animations.tableBytes} bytes of map, ${animations.ranges.join('/')} ranges)`);
     }
-    if (!builder.externalAssets)
+    if (!builder.externalAssets) {
       await storeRomSamples(builder);
-    applyWholeFileDedupe(builder);
+      applyWholeFileDedupe(builder);
+    }
   }
 
   /* Apply cosmetics */
@@ -312,17 +313,6 @@ export async function pack(args: PackArgs): Promise<PackOutput> {
   const memory = patchfile.meta.enemyMemoryBudget;
   const modelReserve = memory?.mm?.length ? memory.mmModelReserve ?? 0 : undefined;
   const { log: cosmeticLog, voices } = await cosmetics(monitor, args.opts, romBuilder, patchfile.symbols, modelReserve, patchfile.meta.directEquipmentRoots);
-  function markExternalObjects(builder: RomBuilder) {
-    const table = builder.fileByNameRequired('custom/object_table').data;
-    const objects = new Set<number>();
-    for (let pos = 0; pos + 8 <= table.length; pos += 8)
-      objects.add(bufReadU32BE(table, pos));
-    for (const file of builder.allFiles()) {
-      if (file.game === 'custom' && file.vaddr && (objects.has(file.vaddr) || file.name === 'custom/keep'))
-        file.external = true;
-    }
-  }
-
   const removed = new Set(patchfile.removedFiles);
   for (const game of GAMES) {
     for (const entry of args.addresses[game].overlayRanges()) {
@@ -344,22 +334,15 @@ export async function pack(args: PackArgs): Promise<PackOutput> {
   }
 
   async function build(external: boolean) {
-    if (external && GAMES.some(game => patchfile.symbols[game].get('EXTERNAL_PACK')?.length !== 1))
+    if (external && GAMES.some(game => patchfile.symbols[game].get('EXTERNAL_SCENE_PACK')?.length !== 1))
       throw new Error('This patch does not support asset disks. Turn off Generate Asset Disk or generate a new patch.');
     const builder = romBuilder.cloneForPlanning(external);
-    if (external)
-      markExternalObjects(builder);
     if (voices)
       await patchPlayerVoices(builder, voices.oot, voices.mm, PACK_CAPACITY);
     await prepareStorage(builder, message => monitor.log(message));
     monitor.log("Pack: Finishing up ROM");
     const assets = external ? await buildAssetPack(builder, patchfile.symbols) : null;
-    const packed = await builder.run(assets ? [...assets.menuFiles, ...PREFER_RAW] : PREFER_RAW);
-    if (assets) {
-      const local = builder.allFiles().filter(f => f.external && f.externalAddress === undefined && f.type !== 'dummy');
-      if (local.length)
-        assets.log += '\nAlso available in ROM: ' + local.map(f => f.name).join(', ');
-    }
+    const packed = await builder.run(PREFER_RAW);
     return { builder, assets, ...packed };
   }
 

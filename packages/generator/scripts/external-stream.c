@@ -5,344 +5,214 @@
 #include <assert.h>
 
 #define COMBO_COMBO_H
+#define COMBO_META_ROM 0x03fdf000
 #define PATCH_FUNC(a,b)
-#define ALIGNED(n) __attribute__((aligned(n)))
-#define ARRAY_COUNT(a) (sizeof(a)/sizeof((a)[0]))
-#define OS_MESG_BLOCK 1
+#define MIN(a,b) ((a) < (b) ? (a) : (b))
 #define OS_MESG_NOBLOCK 0
 #define OS_READ 0
-typedef uintptr_t u32;
+typedef uint32_t u32;
 typedef uint8_t u8;
 typedef int32_t s32;
-typedef int OSThread;
 typedef int OSPiHandle;
-typedef void* OSMesg;
-typedef struct { OSMesg* messages; int used, capacity; } OSMesgQueue;
 typedef struct {
-    struct { OSMesgQueue* retQueue; } hdr;
+    struct { void* retQueue; } hdr;
     u32 devAddr, size;
     void* dramAddr;
 } OSIoMesg;
 
-static void osCreateMesgQueue(OSMesgQueue* q, OSMesg* messages, int count)
+static int faults, transfers, writes, corrupt, completions;
+static int osSendMesg(void* queue, OSIoMesg* msg, int mode)
 {
-    *q = (OSMesgQueue){ messages, 0, count };
+    assert(!mode && !queue && msg);
+    ++completions;
+    return 0;
 }
-static int osSendMesg(OSMesgQueue* q, OSMesg msg, int mode);
-static int osRecvMesg(OSMesgQueue* q, OSMesg* msg, int mode);
 static int osEPiStartDma(OSPiHandle* handle, OSIoMesg* msg, s32 direction);
-#define osCreateThread(thread,id,func,...) ((void)(func))
-#define osStartThread(thread) ((void)0)
 #define osWritebackDCache(ptr,size) ((void)0)
-#define Fault_AddHungupAndCrashImpl(a,b) abort()
-
+#define Fault_AddHungupAndCrashImpl(a,b) (++faults)
 #define Pack_ReadDiskBlock testReadBlock
+#define Pack_ReadSdRange testReadSd
 #include "../src/common/external/stream.c"
 #undef Pack_ReadDiskBlock
+#undef Pack_ReadSdRange
 
-#define CLIP_OFFSET 0x263410
-#define CLIP_SIZE 50058
-#define PREFIX 12672
-#define BASE (CLIP_OFFSET / PACK_MAX_BLOCK * PACK_MAX_BLOCK)
-static u8 disk[0x730000 - BASE];
-static u8* clip = disk + (CLIP_OFFSET - BASE);
-static uint32_t indexData[12 + 4251 + PACK_BANK_COUNT * 2];
-static int locked, reads, waits, corrupt;
-static OSMesgQueue done;
+static u8 disk[PACK_DISK_BYTES], ram[PACK_CACHE_MAX + 16], cart[PACK_CACHE_MAX + 16];
+static u8 work[PACK_WORK_SIZE + 16];
+static u32 reserved;
+static int locked;
 
-u32 __osDisableInt(void) { assert(!locked); locked = 1; return 1; }
-void __osRestoreInt(u32 mask) { assert(locked && mask); locked = 0; }
-void Pack_Begin(void) { assert(!locked); }
-int testReadBlock(const PackBlock* b, uint8_t* dst)
+static u8* target(u32 address, u32 size)
 {
-    assert(!locked && b->offset >= BASE && b->offset + b->length <= BASE + sizeof(disk));
-    ++reads;
-    memcpy(dst, disk + (b->offset - BASE), b->length);
+    u32 offset = address - PACK_CART - cartBase();
+    assert(offset < reserved && size <= reserved - offset);
+    return cart + offset;
+}
+
+int Pack_Dma(u8* dst, u32 address, u32 size)
+{
+    assert(locked && sLoading);
+    memcpy(dst, target(address, size), size);
     if (corrupt)
     {
+        --corrupt;
         dst[0] ^= 1;
-        corrupt = 0;
     }
     return 1;
 }
+
+int Pack_WriteCart(u32 address, const u8* src, u32 size)
+{
+    assert(locked && sLoading && sDisk && !(address & 2047));
+    ++writes;
+    memcpy(target(address, size), src, size);
+    return 1;
+}
+
+int Pack_CardCache(u32 address, u32 offset, u32 size)
+{
+    assert(!sDisk && sLoading && !sRam);
+    ++transfers;
+    ++writes;
+    memcpy(target(address, size), disk + offset, size);
+    return 1;
+}
+
+int testReadBlock(const PackBlock* b, u8* dst)
+{
+    assert(sDisk && sLoading);
+    ++transfers;
+    memcpy(dst, disk + b->offset, b->length);
+    return 1;
+}
+
+int testReadSd(u8* dst, u32 offset, u32 size)
+{
+    assert(!sDisk && sLoading && sRam);
+    ++transfers;
+    memcpy(dst, disk + offset, size);
+    return 1;
+}
+
+void Pack_Lock(void) { assert(!locked); locked = 1; }
+void Pack_Unlock(void) { assert(locked); locked = 0; }
+void Pack_Begin(void) { assert(sLoading); }
 int Pack_TimedOut(void) { return 0; }
-void Pack_Lock(void) {}
-void Pack_Unlock(void) {}
 void Pack_Poll(int sleep) { (void)sleep; }
-uint32_t Pack_RegRead(uint32_t addr) { (void)addr; abort(); }
-void Pack_RegWrite(uint32_t addr, uint32_t value) { (void)addr; (void)value; abort(); }
-int Pack_Dma(uint8_t* dst, uint32_t addr, uint32_t size) { (void)dst; (void)addr; (void)size; abort(); }
-
-static int osSendMesg(OSMesgQueue* q, OSMesg msg, int mode)
-{
-    assert(!locked);
-    if (q->used == q->capacity)
-    {
-        assert(mode == OS_MESG_NOBLOCK);
-        return -1;
-    }
-    q->messages[q->used++] = msg;
-    return 0;
-}
-
-static void tick(void)
-{
-    OSMesgQueue* q = &sWorker->queue;
-    if (!q->used)
-        return;
-    OSMesg req = q->messages[0];
-    --q->used;
-    memmove(q->messages, q->messages + 1, q->used * sizeof(OSMesg));
-    if ((uintptr_t)req >= PACK_TAG + BASE && (uintptr_t)req < PACK_TAG + BASE + sizeof(disk))
-        processRequest(sWorker, req);
-    else
-        transfer(req);
-}
-
-static int osRecvMesg(OSMesgQueue* q, OSMesg* msg, int mode)
-{
-    assert(!locked && mode == OS_MESG_BLOCK && q != &done);
-    ++waits;
-    while (!q->used)
-    {
-        assert(sWorker->queue.used);
-        tick();
-    }
-    if (msg)
-        *msg = q->messages[0];
-    --q->used;
-    return 0;
-}
+uint32_t Pack_RegRead(u32 addr) { (void)addr; abort(); }
+void Pack_RegWrite(u32 addr, u32 data) { (void)addr; (void)data; abort(); }
 
 static int osEPiStartDma(OSPiHandle* handle, OSIoMesg* msg, s32 direction)
 {
-    (void)handle;
-    assert(direction == OS_READ && msg->devAddr + msg->size <= sizeof(disk));
-    memcpy(msg->dramAddr, disk + msg->devAddr, msg->size);
-    return osSendMesg(msg->hdr.retQueue, msg, OS_MESG_NOBLOCK);
+    assert(!handle && direction == OS_READ && !sRam);
+    memcpy(msg->dramAddr, target(PACK_CART + msg->devAddr, msg->size), msg->size);
+    return osSendMesg(NULL, msg, 0);
 }
 
-static void replay(int delay, int size, int badFirstRead)
+static void replay(const PackIndex* index, int dd, int writable)
 {
-    Pack_StartWorker(indexData, 1, malloc(PACK_WORK_SIZE), 0);
-    reads = waits = 0;
-    corrupt = badFirstRead;
-    int deadline = delay;
-    for (int pos = 0; pos < CLIP_SIZE; pos += size - 0x90)
+    reserved = index->sceneSize + 2 * index->musicSize;
+    assert(reserved && reserved <= PACK_CACHE_MAX);
+    memset(cart, 0x5a, sizeof(cart));
+    memset(ram, 0x5a, sizeof(ram));
+    memset(work, 0x5a, sizeof(work));
+    Pack_InitCrc((PackBuffer*)work);
+    Pack_StartCache(index, dd, work, writable ? NULL : ram);
+    transfers = writes = faults = 0;
+    corrupt = writable;
+    u8 dst[0x1000];
+    const PackEntry* prev = NULL;
+    for (u32 i = 0; i < index->count; ++i)
     {
-        if (pos >= deadline)
+        const PackEntry* e = &index->entries[i];
+        assert(Pack_Crc(disk + (e->start - PACK_TAG), e->length) == e->crc);
+        External_SetLoading(1);
+        if (e->music)
+            External_PreloadMusic(e->start);
+        else
+            External_Read(e->start, dst, 16);
+        assert(!corrupt && !faults);
+        External_SetLoading(0);
+        int count = transfers;
+        for (u32 offset = 0; offset < e->length; offset += 0x2b0)
         {
-            tick();
-            deadline += delay;
+            u32 n = MIN(e->length - offset, sizeof(dst));
+            if (e->music)
+            {
+                OSIoMesg msg = { { NULL }, e->start + offset, n, dst };
+                completions = 0;
+                assert(!audioDma(NULL, &msg, OS_READ) && completions == 1);
+            }
+            else
+            {
+                u32 src = External_Read(e->start + offset, dst, n);
+                if (src)
+                    memcpy(dst, target(PACK_CART + src, n), n);
+            }
+            assert(!memcmp(dst, disk + (e->start - PACK_TAG) + offset, n));
         }
-        u8 data[0x1000];
-        memset(data, 0xcc, sizeof(data));
-        OSIoMesg msg = { { &done }, PACK_TAG + CLIP_OFFSET + pos, size, data };
-        assert(!audioDma(NULL, &msg, OS_READ));
-        assert(done.used == 1 && done.messages[0] == &msg);
-        done.used = 0;
-        assert(!memcmp(data, clip + pos, size));
+        if (e->music)
+        {
+            if (prev)
+            {
+                OSIoMesg msg = { { NULL }, prev->start, 512, dst };
+                assert(!audioDma(NULL, &msg, OS_READ));
+                assert(!memcmp(dst, disk + (prev->start - PACK_TAG), 512));
+            }
+            prev = e;
+        }
+        assert(!faults && !locked && count == transfers);
     }
-    assert(!sWorker->queue.used && !locked);
-    assert(reads == 3 + badFirstRead);
-    if (delay == 2500)
-        assert(!waits);
+    int count = transfers;
+    External_Read(PACK_TAG + PACK_START, dst, 16);
+    OSIoMesg bad = { { NULL }, PACK_TAG + PACK_START, 16, dst };
+    assert(audioDma(NULL, &bad, OS_READ) == -1);
+    External_PreloadMusic(PACK_TAG + PACK_START);
+    assert(faults == 3 && count == transfers);
+    assert(writable == !!writes);
+    for (int i = 0; i < 16; ++i)
+        assert(work[PACK_WORK_SIZE + i] == 0x5a && ram[reserved + i] == 0x5a && cart[reserved + i] == 0x5a);
+    fprintf(stderr, "%s %s, %u bundles, %d transfers, %d writes, no gameplay I/O\n",
+        dd ? "DD" : "SD", writable ? "cart" : "RAM", index->count, transfers, writes);
+}
+
+int main(int argc, char** argv)
+{
+    uint32_t words[0x3000 / 4];
+    PackIndex* index = (PackIndex*)words;
+    Pack_InitCrc((PackBuffer*)work);
+    if (argc == 3)
+    {
+        FILE* input = fopen(argv[1], "rb");
+        assert(input && fread(disk, 1, sizeof(disk), input) == sizeof(disk));
+        fclose(input);
+        input = fopen(argv[2], "rb");
+        assert(input);
+        size_t count = fread(words, 4, sizeof(words) / 4, input);
+        fclose(input);
+        for (size_t i = 0; i < count; ++i)
+            words[i] = __builtin_bswap32(words[i]);
+        assert(count == (index->count + 1) * 4);
+    }
     else
-        assert(waits > 0);
-    free(sWorker);
-}
-
-static void checksums(void)
-{
-    for (unsigned pos = BASE; pos < BASE + sizeof(disk); )
     {
-        PackBlock b;
-        assert(Pack_Locate(pos, &b));
-        if (pos + b.length > BASE + sizeof(disk))
-            break;
-        indexData[4 + indexData[3] * 4 + b.index] = Pack_Crc(disk + pos - BASE, b.length);
-        pos += b.length;
-    }
-}
-
-static void cachedNotes(void)
-{
-    Pack_StartWorker(indexData, 1, malloc(PACK_WORK_SIZE), 0);
-    reads = waits = 0;
-    for (int full = 0; full < 2; ++full)
-    {
-        if (full)
-            indexData[6] = indexData[5];
-        for (unsigned note = 0; note < 16; ++note)
+        index->sceneSize = 0x20000;
+        index->musicSize = 0x18000;
+        index->count = 6;
+        index->end = PACK_DISK_BYTES;
+        for (u32 i = 0; i < index->count; ++i)
         {
-            for (unsigned pos = 0; pos < (full ? CLIP_SIZE : 0x800); pos += 0x400)
-            {
-                u8 data[0x400];
-                OSIoMesg msg = { { &done }, PACK_TAG + CLIP_OFFSET + pos, sizeof(data), data };
-                assert(!audioDma(NULL, &msg, OS_READ));
-                assert(done.used == 1 && done.messages[0] == &msg);
-                done.used = 0;
-                assert(!memcmp(data, clip + pos, sizeof(data)));
-                assert(!sWorker->queue.used && !reads && !waits);
-            }
+            uint32_t pos = 0x200000 + i * 0xa00000;
+            PackEntry* e = &index->entries[i];
+            e->music = i & 1;
+            e->length = e->music ? index->musicSize : index->sceneSize;
+            e->start = PACK_TAG + pos;
+            for (u32 j = 0; j < e->length; ++j)
+                disk[pos + j] = ((j * 173) ^ (j >> 7)) + i;
+            e->crc = Pack_Crc(disk + pos, e->length);
         }
     }
-    indexData[6] = indexData[4] + PREFIX;
-    free(sWorker);
-}
-
-static void stereo(unsigned left, unsigned right, int length, int size, int delay, int maxReads)
-{
-    unsigned starts[2] = {left, right};
-    indexData[1] = right + length + 0x1000;
-    indexData[3] = 2;
-    for (int ch = 0; ch < 2; ch++)
-    {
-        uint32_t* span = indexData + 4 + ch * 4;
-        span[0] = PACK_TAG + starts[ch];
-        span[1] = span[0] + length;
-        span[2] = span[0] + PREFIX;
-        span[3] = starts[ch] - BASE;
-    }
-    checksums();
-    Pack_StartWorker(indexData, 1, malloc(PACK_WORK_SIZE), 0);
-    reads = waits = corrupt = 0;
-    int deadline = delay;
-    for (int pos = 0; pos < length; pos += size - 0x90)
-    {
-        while (pos >= deadline)
-        {
-            tick();
-            deadline += delay;
-        }
-        for (int ch = 0; ch < 2; ch++)
-        {
-            u8 data[0x1000];
-            OSIoMesg msg = { { &done }, PACK_TAG + starts[ch] + pos, size, data };
-            memset(data, 0xcc, sizeof(data));
-            assert(!audioDma(NULL, &msg, OS_READ));
-            assert(done.used == 1 && done.messages[0] == &msg);
-            done.used = 0;
-            int valid = length - pos < size ? length - pos : size;
-            assert(!memcmp(data, disk + starts[ch] - BASE + pos, valid));
-        }
-    }
-    while (sWorker->queue.used)
-        tick();
-    fprintf(stderr, "stereo %d x 2, window %d, interval %d: %d disk reads, %d blocking requests\n",
-            length, size, delay, reads, waits);
-    assert(!waits && reads <= maxReads);
-    free(sWorker);
-}
-
-static void preload(void)
-{
-    const unsigned left = 0x68ce30, right = left + PACK_BANK_MAX + PREFIX;
-    const unsigned table = 12 + 4251;
-    u8* mem = malloc(PACK_WORK_SIZE + 2 * PACK_BANK_MAX + 16);
-    assert(mem);
-    memset(mem, 0xcc, PACK_WORK_SIZE + 2 * PACK_BANK_MAX + 16);
-    indexData[0] = table;
-    indexData[1] = right + PACK_BANK_MAX;
-    indexData[3] = 2;
-    for (unsigned i = 0; i < 2; ++i)
-    {
-        uint32_t* span = indexData + 4 + 4 * i;
-        span[0] = PACK_TAG + (i ? right : left);
-        span[2] = span[0] + (i ? 0 : PREFIX);
-        span[3] = span[0] - PACK_TAG - BASE;
-        indexData[table + i * 2] = span[2] - (i ? 0 : 0x1000);
-        indexData[table + i * 2 + 1] = PACK_BANK_MAX;
-        span[1] = indexData[table + i * 2] + PACK_BANK_MAX;
-    }
-    checksums();
-    Pack_StartWorker(indexData, 1, mem, PACK_BANK_MAX);
-    reads = waits = 0;
-    corrupt = 1;
-    External_PreloadBank(0x60, 0);
-    External_PreloadBank(0x61, 1);
-    assert(waits == 2 && reads > 2 && !corrupt);
-    reads = waits = 0;
-    External_PreloadBank(0x60, 0);
-    External_PreloadBank(0x61, 1);
-    External_PreloadBank(0x5f, 1);
-    External_PreloadBank(0xf0, 1);
-    for (unsigned stride = 0x200; stride <= 0x1000; stride += 0x100)
-        for (unsigned pos = 0; pos < PACK_BANK_MAX + PREFIX; pos += stride - 0x10)
-            for (unsigned i = 0; i < 2; ++i)
-            {
-                const uint32_t* span = indexData + 4 + 4 * i;
-                if (span[0] + pos >= span[1])
-                    continue;
-                u8 data[0x1000];
-                OSIoMesg msg = { { &done }, span[0] + pos, stride, data };
-                assert(!audioDma(NULL, &msg, OS_READ));
-                assert(done.used == 1 && done.messages[0] == &msg);
-                done.used = 0;
-                unsigned n = span[1] - span[0] - pos;
-                assert(!memcmp(data, disk + span[3] + pos, n < stride ? n : stride));
-            }
-    assert(!reads && !waits && !sWorker->queue.used);
-    for (unsigned i = 0; i < 16; ++i)
-        assert(mem[PACK_WORK_SIZE + 2 * PACK_BANK_MAX + i] == 0xcc);
-    for (unsigned i = PACK_WORK_SIZE - sizeof(PackBuffer); i < PACK_WORK_SIZE; ++i)
-        assert(mem[i] == 0xcc);
-    External_PreloadBank(0x60, 1);
-    assert(sWorker->banks[0] == sWorker->banks[1] && waits == 1);
-    reads = waits = 0;
-    indexData[5] -= 0x3000;
-    u8 metadata[0x3000];
-    OSIoMesg msg = { { &done }, indexData[5], sizeof(metadata), metadata };
-    assert(!audioDma(NULL, &msg, OS_READ));
-    assert(done.used == 1 && done.messages[0] == &msg);
-    done.used = 0;
-    assert(!memcmp(metadata, disk + (indexData[5] - PACK_TAG - BASE), sizeof(metadata)));
-    assert(!reads && !waits && !sWorker->queue.used);
-    msg.devAddr += 16;
-    assert(!audioDma(NULL, &msg, OS_READ));
-    assert(!done.used && sWorker->queue.used == 1);
-    tick();
-    assert(done.used == 1 && done.messages[0] == &msg);
-    done.used = 0;
-    assert(!memcmp(metadata, disk + (msg.devAddr - PACK_TAG - BASE), sizeof(metadata)));
-    fprintf(stderr, "worker %zu, card %zu, bank buffers %u, boundary guards intact\n",
-            sizeof(Worker), sizeof(PackBuffer), 2 * PACK_BANK_MAX);
-    indexData[0] = 0;
-    free(mem);
-}
-
-int main(void)
-{
-    static PackBuffer workspace;
-    Pack_InitCrc(&workspace);
-    assert(Pack_Crc((const u8*)"123456789", 9) == 0xcbf43926);
-    OSMesg completion;
-    osCreateMesgQueue(&done, &completion, 1);
-    assert(fread(clip, 1, CLIP_SIZE, stdin) == CLIP_SIZE);
-    indexData[1] = CLIP_OFFSET + CLIP_SIZE + 0x1000;
-    indexData[2] = 4251;
-    indexData[3] = 1;
-    indexData[4] = PACK_TAG + CLIP_OFFSET;
-    indexData[5] = indexData[4] + CLIP_SIZE;
-    indexData[6] = indexData[4] + PREFIX;
-    indexData[7] = CLIP_OFFSET - BASE;
-    checksums();
-    cachedNotes();
-    replay(2500, 0x400, 0);
-    replay(2500, 0x600, 1);
-    replay(100000, 0x400, 0);
-    size_t count = fread(disk + 0x68ce30 - BASE, 1, 0x72b000 - 0x68ce30, stdin);
-    assert(!count || count == 0x72b000 - 0x68ce30);
-    if (!count)
-        for (int i = 0x68ce30; i < 0x72b000; ++i)
-            disk[i - BASE] = (i ^ (i >> 11)) & 0xff;
-    preload();
-    stereo(0x68ce30, 0x6a42d0, 91296, 0x400, 2500, 11);
-    stereo(0x68ce30, 0x6a42d0, 91296, 0x600, 2500, 11);
-    stereo(0x68ce30, 0x6a42d0, 91296, 0x2d0, 2700, 11);
-    stereo(0x68ce30, 0x6a42d0, 91296, 0x200, 2700, 11);
-    stereo(0x6f7c30, 0x7065e0, 55728, 0x400, 2500, 7);
-    stereo(0x7165e0, 0x720ab0, 38088, 0x400, 2500, 6);
-    stereo(0x6dc1b0, 0x6e93c0, 49680, 0x400, 2500, 6);
+    for (int d = 0; d < 2; ++d)
+        for (int w = 0; w < 2; ++w)
+            replay(index, d, w);
     return 0;
 }

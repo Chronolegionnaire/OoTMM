@@ -12,6 +12,8 @@
 #define X_ID        0x1f800014
 #define X_CFG       0x1f808000
 #define X_KEY       0x1f808004
+#define X_DMA_ADDR  0x1f808008
+#define X_DMA_LEN   0x1f80800c
 #define X_CMD_RD    0x1f808020
 #define X_CMD_WR    0x1f808024
 #define X_DATA_RD   0x1f808028
@@ -20,6 +22,9 @@
 
 #define ED_CART_CFG 0x08040000
 #define ED_STATUS   0x08040004
+#define ED_DMA_LEN  0x08040008
+#define ED_DMA_ADDR 0x0804000c
+#define ED_DMA_CFG  0x08040014
 #define ED_SPI      0x08040018
 #define ED_CFG      0x0804001c
 #define ED_KEY      0x08040020
@@ -37,16 +42,18 @@ static int scWait(void)
     return 0;
 }
 
+static uint32_t sCart;
+
 static int scRead(uint32_t lba, uint8_t* dst, uint32_t count)
 {
     Pack_RegWrite(SC_DATA0, lba);
     Pack_RegWrite(SC_CMD, 'I');
     if (!scWait())
         return 0;
-    Pack_RegWrite(SC_DATA0, SC_BUFFER);
+    Pack_RegWrite(SC_DATA0, sCart ? sCart : SC_BUFFER);
     Pack_RegWrite(SC_DATA1, count);
     Pack_RegWrite(SC_CMD, 's');
-    return scWait() && Pack_Dma(dst, SC_BUFFER, count * 512);
+    return scWait() && (sCart || Pack_Dma(dst, SC_BUFFER, count * 512));
 }
 
 static int sX;
@@ -272,7 +279,29 @@ static int edRead(uint32_t lba, uint8_t* dst, uint32_t count)
         return spiRead(address, dst);
     if (!command(18, address))
         return 0;
-    while (count && edReadBlock(dst))
+    if (sCart)
+    {
+        if (sX)
+        {
+            Pack_RegWrite(X_DMA_ADDR, sCart - PACK_CART);
+            Pack_RegWrite(X_DMA_LEN, count);
+            mode(X_DATA_RD, 16);
+        }
+        else
+        {
+            mode(X_DATA_RD, 8);
+            Pack_RegWrite(ED_DMA_LEN, count - 1);
+            Pack_RegWrite(ED_DMA_ADDR, (sCart - PACK_CART) >> 11);
+            Pack_RegWrite(ED_DMA_CFG, 1);
+        }
+        uint32_t status;
+        do {
+            status = Pack_RegRead(sX ? X_DMA_ADDR : ED_STATUS);
+        } while ((status & 1) && !(status & 2) && !Pack_TimedOut());
+        if (!(status & 3))
+            count = 0;
+    }
+    else while (count && edReadBlock(dst))
     {
         dst += 512;
         --count;
@@ -305,7 +334,7 @@ static int everDriveAccess(uint32_t lba, uint8_t* dst, uint32_t count)
         saved[i] = Pack_RegRead(base + 4 * i);
         Pack_RegWrite(base + 4 * i, timing[i]);
     }
-    int ok = dst ? edRead(lba, dst, count) : edInit();
+    int ok = (dst || sCart) ? edRead(lba, dst, count) : edInit();
     for (int i = 0; i < 4; ++i)
         Pack_RegWrite(base + 4 * i, saved[i]);
     return ok;
@@ -334,6 +363,21 @@ static int cardTransfer(uint32_t lba, uint8_t* dst, uint32_t count)
     }
     Pack_Unlock();
     return ok;
+}
+
+static int cartSectors(uint32_t lba, uint32_t address, uint32_t count)
+{
+    sCart = address;
+    int ok = cardTransfer(lba, 0, count);
+    sCart = 0;
+    return ok;
+}
+
+int Pack_CardCache(uint32_t address, uint32_t offset, uint32_t size)
+{
+    return (sSummerCart || !sSpi) && size <= PACK_CACHE_MAX &&
+           address >= PACK_CART + PACK_META - PACK_CACHE_MAX && address <= PACK_CART + PACK_META - size &&
+           Pack_ReadSdCart(address, offset, size, cartSectors);
 }
 
 static int cardSectors(uint32_t lba, uint8_t* dst, uint32_t count)

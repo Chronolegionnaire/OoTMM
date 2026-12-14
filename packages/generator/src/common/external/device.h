@@ -7,11 +7,24 @@ void Pack_Lock(void);
 void Pack_Unlock(void);
 void Pack_Poll(int sleep);
 void Pack_Begin(void);
-#define PACK_WORK_SIZE 0x10000
+#define PACK_WORK_SIZE 0x8000
 #define PACK_AUDIO_MAX 0x5b800
-#define PACK_BANK_MAX ((PACK_AUDIO_MAX - PACK_WORK_SIZE) / 2)
-#define PACK_BANK_COUNT 0x90
-void Pack_StartWorker(const uint32_t* index, int disk, void* memory, uint32_t bankSize);
+#define PACK_CACHE_MAX 0x50000
+#define PACK_META 0x03fdf000u
+#define PACK_CART 0x10000000u
+
+typedef struct {
+    uint32_t start, length, crc, music;
+} PackEntry;
+
+typedef struct {
+    uint32_t sceneSize, musicSize, count, end;
+    PackEntry entries[];
+} PackIndex;
+
+void Pack_StartCache(const PackIndex* index, int disk, uint8_t* work, uint8_t* ram);
+int Pack_WriteCart(uint32_t address, const uint8_t* src, uint32_t size);
+int Pack_CardCache(uint32_t address, uint32_t offset, uint32_t size);
 int Pack_TimedOut(void);
 uint32_t Pack_RegRead(uint32_t address);
 void Pack_RegWrite(uint32_t address, uint32_t value);

@@ -474,10 +474,9 @@ PATCH_CALL(0x809f0f68, Audio_ToggleMalonSingingWrapper);
 
 static u32 sAudioLoadingSequenceId = 0xffffffffu;
 
-void Audio_PreloadSequence(u32 seqId, u32 playerIndex)
+void Audio_PreloadSequence(u32 seqId)
 {
-    if (seqId > 0 && seqId < 256)
-        External_PreloadBank(gCustomAudioSeqBanks[513 + seqId * 2], playerIndex);
+    External_PreloadMusic(gCustomAudioTables.seq->entries[seqId].romAddr);
 }
 
 void Audio_SetLoadingSequenceId(u32 seqId)

@@ -505,7 +505,7 @@ class MusicInjector {
   }
 
   private appendAudio(seq: Uint8Array, name: string, externalSamples?: Map<number, Uint8Array>) {
-    const vrom = this.builder.addFile({ game: 'custom', type: 'uncompressed', name, data: seq, external: true, externalSamples })!;
+    const vrom = this.builder.addFile({ game: 'custom', type: 'uncompressed', name, data: seq, externalSamples })!;
     return vrom;
   }
 
@@ -536,16 +536,6 @@ class MusicInjector {
       }
       customBankId = this.addCustomBank(music.bankCustom);
       this.builder.fileByNameRequired(`custom/music_seq_${slot}`).sequenceBank = customBankId;
-    }
-
-    if (slot === 'OOT_TITLE' || slot === 'OOT_FILE_SELECT') {
-      const menu = slot === 'OOT_TITLE' ? 'title' : 'fileSelect';
-      this.builder.fileByNameRequired(`custom/music_seq_${slot}`).menuMusic = menu;
-      if (customBankId !== null) {
-        const bank = this.builder.fileByNameRequired(`custom/music_bank_${customBankId}`);
-        if (bank.menuMusic !== 'title')
-          bank.menuMusic = menu;
-      }
     }
 
     for (const id of entry.oot || []) {
@@ -639,7 +629,7 @@ class MusicInjector {
       this.patchMm();
     }
     if (day.length || tables)
-      this.builder.addFile({ game: 'custom', type: 'uncompressed', vaddr: 0xf1000000, data: this.namesBuffer, name: 'custom/music_names', external: true });
+      this.builder.addFile({ game: 'custom', type: 'uncompressed', vaddr: 0xf1000000, data: this.namesBuffer, name: 'custom/music_names' });
     return { hasDay: day.length > 0, tables };
   }
 }

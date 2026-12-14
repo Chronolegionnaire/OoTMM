@@ -10,24 +10,24 @@ extern void __osPiRelAccess(void);
 extern void __osResetGlobalIntMask(u32);
 
 static u32 sPackDescriptor[4] __attribute__((section(".data"))) = { 0 };
-EXPORT_SYMBOL(EXTERNAL_PACK, sPackDescriptor);
-static u32 sBankSize __attribute__((section(".data"))) = 0;
-EXPORT_SYMBOL(EXTERNAL_BANK_SIZE, sBankSize);
+EXPORT_SYMBOL(EXTERNAL_SCENE_PACK, sPackDescriptor);
 
 #if defined(GAME_OOT)
 void* External_ReserveAudio(u32 size)
 {
+    static u32 reserved;
     u32* heap = (u32*)0x8010a1b4;
-    if (*heap != 0xfff00 || size > PACK_AUDIO_MAX)
+    if (*heap != 0xfff00 - reserved || size > PACK_AUDIO_MAX - reserved)
         return NULL;
     *heap -= size;
-    return (void*)(HEAP_BASE - size);
+    reserved += size;
+    return (void*)(HEAP_BASE - reserved);
 }
 #endif
 
 static u32 sMask;
 static int sLive;
-static char sStatus[] = "Pack DD 00000000";
+static char sStatus[] = "DD RAM 00000000";
 static const char* sMessage;
 static u32 sStart;
 static int sPiError;
@@ -120,37 +120,79 @@ int Pack_Dma(u8* dst, uint32_t address, uint32_t size)
     return 1;
 }
 
+int Pack_WriteCart(uint32_t address, const uint8_t* src, uint32_t size)
+{
+    if (!size || size > 2048 || ((address | size | (u32)src) & 15) ||
+        address < PACK_CART + PACK_META - PACK_CACHE_MAX || address > PACK_CART + PACK_META - size || !waitPi())
+        return 0;
+    osWritebackDCache((void*)src, size);
+    IO_WRITE(PI_DRAM_ADDR_REG, (u32)src & 0x1fffffff);
+    IO_WRITE(PI_CART_ADDR_REG, address);
+    IO_WRITE(PI_RD_LEN_REG, size - 1);
+    int ok = waitPi();
+    IO_WRITE(PI_STATUS_REG, PI_STATUS_CLR_INTR | (ok ? 0 : PI_STATUS_RESET));
+    return ok;
+}
+
+static int probeCache(int disk, u32 base)
+{
+    Pack_Begin();
+    if (!disk)
+        return Pack_CardCache(base, PACK_OFFSET & ~2047u, 2048) &&
+               Pack_Dma(sDma, base + (PACK_OFFSET & 2047), 16) &&
+               !memcmp(sDma, sPackDescriptor, 16);
+
+    for (int i = 0; i < 2; ++i)
+    {
+        u32 word = i ? 0 : 0xc47a31e5;
+        ((u32*)sDma)[0] = word;
+        if (!Pack_WriteCart(base, sDma, 16) || !Pack_Dma(sDma, base, 16) || *(u32*)sDma != word)
+            return 0;
+    }
+    return 1;
+}
+
 void External_Init(void)
 {
-    if (sPackDescriptor[0] != 0x4f455832 || sPackDescriptor[1] != 0x5041434b)
+    if (sPackDescriptor[0] != 0x4f455833 || sPackDescriptor[1] != 0x5041434b)
         return;
 
-    const u8* descriptor = (const u8*)sPackDescriptor;
-    sMessage = "Pack unavailable";
     u32 size = sPackDescriptor[2];
-    if (size < 16 || size > 0x8000 || (size & 15) || sBankSize > (PACK_AUDIO_MAX - PACK_WORK_SIZE - size) / 2 || (sBankSize & 15))
+    if (size < 32 || size > 0x3000 || (size & 15) || comboDmaLoadFile(NULL, PACK_INDEX) != size)
         goto failed;
-    u8* memory = External_ReserveAudio(PACK_WORK_SIZE + size + 2 * sBankSize);
-    if (!memory)
+    u8* work = External_ReserveAudio(PACK_WORK_SIZE + size);
+    if (!work)
         goto failed;
-    PackBuffer* buf = (PackBuffer*)(memory + PACK_WORK_SIZE - sizeof(PackBuffer));
+    PackBuffer* buf = (PackBuffer*)work;
+    PackIndex* index = (PackIndex*)(work + PACK_WORK_SIZE);
     sDma = buf->dma;
     Pack_InitCrc(buf);
+    comboDmaLoadFile(index, PACK_INDEX);
+    if (Pack_Crc((u8*)index, size) != sPackDescriptor[3] || index->count != size / 16 - 1 ||
+        index->sceneSize > PACK_CACHE_MAX || index->musicSize > PACK_CACHE_MAX / 2 ||
+        ((index->sceneSize | index->musicSize) & 2047) || index->end > PACK_DISK_BYTES)
+        goto failed;
+    u32 bytes = index->sceneSize + index->musicSize * 2;
+    if (!bytes || bytes > PACK_CACHE_MAX)
+        goto failed;
 
     u32 mask = __osDisableInt();
-    int ok = 0;
-    int disk = 0;
+    int ok = 0, disk = 0, cart = 0;
     Pack_Begin();
-    if (waitPi() && !(IO_READ(MI_INTR_REG) & MI_INTR_PI))
+    if (waitPi() && !(IO_READ(MI_INTR_REG) & MI_INTR_PI) &&
+        Pack_RegRead(PACK_CART + PACK_META + 0x18) == 0x4f454333 &&
+        Pack_RegRead(PACK_CART + PACK_META + 0x1c) == bytes)
     {
         disk = Pack_DrivePresent();
         if (disk)
-            ok = Pack_ReadDisk(buf) && Pack_Validate(buf, descriptor);
+            ok = Pack_ReadDisk(buf) && Pack_Validate(buf, (u8*)sPackDescriptor);
         else
         {
-            sStatus[5] = 'S';
-            ok = Pack_ReadCard(buf, descriptor);
+            sStatus[0] = 'S';
+            ok = Pack_ReadCard(buf, (u8*)sPackDescriptor);
         }
+        if (ok && !sPiError)
+            cart = probeCache(disk, PACK_CART + PACK_META - bytes);
         waitPi();
     }
     if (ok && disk)
@@ -158,26 +200,20 @@ void External_Init(void)
     __osRestoreInt(mask);
     if (!ok || sPiError)
         goto failed;
-    if (comboDmaLoadFile(NULL, PACK_INDEX) != size)
+    u8* ram = cart ? NULL : External_ReserveAudio(bytes);
+    if (!cart && !ram)
         goto failed;
-    uint32_t* index = (uint32_t*)(memory + PACK_WORK_SIZE + 2 * sBankSize);
-    comboDmaLoadFile(index, PACK_INDEX);
-    if (Pack_Crc((const u8*)index, size) != sPackDescriptor[3] ||
-        index[1] < PACK_START || index[1] > PACK_DISK_BYTES ||
-        index[2] > size / 4 || index[3] > size / 16 ||
-        16 + index[2] * 4 + index[3] * 16 > size ||
-        (index[0] && (index[0] != 4 + index[2] + index[3] * 4 ||
-                      index[0] + PACK_BANK_COUNT * 2 > size / 4 || !sBankSize)))
-        goto failed;
-    Pack_StartWorker(index, disk, memory, sBankSize);
+    Pack_StartCache(index, disk, work, ram);
     sLive = 1;
+    if (cart)
+        memcpy(sStatus + 3, "CRT", 3);
     for (int i = 0; i < 8; ++i)
-        sStatus[8 + i] = "0123456789abcdef"[(sPackDescriptor[3] >> (28 - 4 * i)) & 15];
+        sStatus[7 + i] = "0123456789abcdef"[(sPackDescriptor[3] >> (28 - 4 * i)) & 15];
     sMessage = sStatus;
     return;
 
 failed:
-    Fault_AddHungupAndCrashImpl("External assets", sStatus[5] == 'S' ? "Try matching NDD in /OOTMM/" : "Check matching NDD file");
+    Fault_AddHungupAndCrashImpl("External assets", sStatus[0] == 'S' ? "Check SD and NDD" : "Check matching NDD file");
 }
 
 const char* External_Status(void)
