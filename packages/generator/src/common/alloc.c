@@ -313,6 +313,19 @@ void malloc_check(void)
 }
 #endif
 
+#if defined(DEBUG)
+u32 comboLargestFreeBlock(void)
+{
+    u32 largest = 0;
+    u64 mask = osSetIntMask(1);
+    for (HeapBlockHeader* b = gHeapFirstBlock; b; b = b->next)
+        if (b->free && b->size > largest)
+            largest = b->size;
+    osSetIntMask(mask);
+    return largest ? largest - sizeof(HeapBlockHeader) : 0;
+}
+#endif
+
 void* malloc(size_t size)
 {
     void* ptr;

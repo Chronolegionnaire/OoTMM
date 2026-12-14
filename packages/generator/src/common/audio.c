@@ -346,6 +346,40 @@ static void drawOverlayText(GraphicsContext* ctx, int x, int y, const char* text
     ctx->overlay.append = gfx;
 }
 
+#if defined(DEBUG)
+u32 comboLargestFreeBlock(void);
+
+static void audioMemoryProfile(PlayState* play)
+{
+#if defined(GAME_OOT)
+    volatile u32* pool = (volatile u32*)0x80127ff0;
+#else
+    volatile u32* pool = (volatile u32*)0x80203660;
+#endif
+    static char line[] = "Min heap 0000K audio 0000K";
+    static u32 low[2] = { ~0u, ~0u };
+    u32 end = pool[0] + pool[2];
+    u32 cursor = pool[1];
+    if (!pool[0] || cursor < pool[0] || cursor > end)
+        return;
+    u32 values[] = { comboLargestFreeBlock(), end - cursor };
+    for (int i = 0; i < 2; ++i)
+    {
+        if (values[i] >= low[i])
+            continue;
+        low[i] = values[i];
+        u32 kib = values[i] >> 10;
+        for (int j = 0; j < 4; ++j)
+        {
+            line[12 + 12 * i - j] = '0' + kib % 10;
+            kib /= 10;
+        }
+    }
+    if (play->pauseCtx.state)
+        drawOverlayText(play->state.gfxCtx, 204, 38, line, 0xff);
+}
+#endif
+
 void Audio_DisplayMusicName(PlayState* play)
 {
     static u8 sIsInitialized;
@@ -361,6 +395,25 @@ void Audio_DisplayMusicName(PlayState* play)
         return;
 #endif
 
+#if defined(DEBUG)
+    if (External_Status())
+        audioMemoryProfile(play);
+#if defined(GAME_OOT)
+    extern volatile u32 gExternalReads;
+    static u32 lastRead;
+    static u8 visible;
+    if (lastRead != gExternalReads)
+    {
+        lastRead = gExternalReads;
+        visible = 8;
+    }
+    if (visible)
+    {
+        --visible;
+        drawOverlayText(play->state.gfxCtx, 12, 24, "Disk", 0xff);
+    }
+#endif
+#endif
     if (play->pauseCtx.state && External_Status())
         drawOverlayText(play->state.gfxCtx, 284, 24, External_Status(), 0xff);
     if (!sDisplayMusicNames)
@@ -420,6 +473,12 @@ PATCH_CALL(0x809f0f68, Audio_ToggleMalonSingingWrapper);
 #endif
 
 static u32 sAudioLoadingSequenceId = 0xffffffffu;
+
+void Audio_PreloadSequence(u32 seqId, u32 playerIndex)
+{
+    if (seqId > 0 && seqId < 256)
+        External_PreloadBank(gCustomAudioSeqBanks[513 + seqId * 2], playerIndex);
+}
 
 void Audio_SetLoadingSequenceId(u32 seqId)
 {

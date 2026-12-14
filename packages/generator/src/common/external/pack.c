@@ -11,19 +11,25 @@ static uint32_t le32(const uint8_t* p)
     return le16(p) | (le16(p + 2) << 16);
 }
 
+static const uint32_t* sCrc;
+
+void Pack_InitCrc(PackBuffer* buf)
+{
+    for (uint32_t i = 0; i < 256; ++i)
+    {
+        uint32_t crc = i;
+        for (int j = 0; j < 8; ++j)
+            crc = (crc >> 1) ^ ((0u - (crc & 1)) & 0xedb88320);
+        buf->crc[i] = crc;
+    }
+    sCrc = buf->crc;
+}
+
 uint32_t Pack_Crc(const uint8_t* p, uint32_t size)
 {
-    static const uint32_t table[16] = {
-        0, 0x1db71064, 0x3b6e20c8, 0x26d930ac, 0x76dc4190, 0x6b6b51f4, 0x4db26158, 0x5005713c,
-        0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c, 0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c,
-    };
     uint32_t crc = ~0u;
     while (size--)
-    {
-        crc ^= *p++;
-        crc = (crc >> 4) ^ table[crc & 15];
-        crc = (crc >> 4) ^ table[crc & 15];
-    }
+        crc = (crc >> 8) ^ sCrc[(crc ^ *p++) & 255];
     return ~crc;
 }
 
@@ -38,7 +44,7 @@ int Pack_Validate(const PackBuffer* buf, const uint8_t* descriptor)
 typedef struct
 {
     PackBuffer* buf;
-    ReadSector read;
+    ReadSectors read;
     uint32_t budget;
     uint32_t fat;
     uint32_t cached;
@@ -50,15 +56,20 @@ typedef struct
 static Volume sVolume;
 static uint32_t sFirst, sCluster, sIndex, sCheckpoints;
 
-static int readSector(Volume* v, uint32_t sector, uint8_t* dst)
+static int readSectors(Volume* v, uint32_t sector, uint8_t* dst, uint32_t count)
 {
-    if (!v->budget)
+    if (v->budget < count)
         return 0;
-    --v->budget;
-    if (v->read(sector, dst))
+    v->budget -= count;
+    if (v->read(sector, dst, count))
         return 1;
     v->budget = 0;
     return 0;
+}
+
+static int readSector(Volume* v, uint32_t sector, uint8_t* dst)
+{
+    return readSectors(v, sector, dst, 1);
 }
 
 static uint32_t mount(Volume* v)
@@ -206,7 +217,7 @@ static uint32_t scan(Volume* v, uint32_t dir, const uint8_t* descriptor, Directo
     return 0;
 }
 
-int Pack_ReadFat32(PackBuffer* buf, const uint8_t* descriptor, ReadSector read)
+int Pack_ReadFat32(PackBuffer* buf, const uint8_t* descriptor, ReadSectors read)
 {
     sFirst = 0;
     Volume volume = { .buf = buf, .read = read, .budget = 4096 };
@@ -269,11 +280,21 @@ int Pack_ReadSdRange(uint8_t* dst, uint32_t offset, uint32_t length)
             return 0;
         }
         uint32_t skip = offset & 511;
-        uint32_t n = 512 - skip;
+        uint32_t within = sector % v->spc;
+        uint32_t count = 1;
+        if (!skip && length >= 1024)
+        {
+            count = length / 512;
+            if (count > PACK_SD_BATCH)
+                count = PACK_SD_BATCH;
+            if (count > v->spc - within)
+                count = v->spc - within;
+        }
+        uint32_t n = count * 512 - skip;
         if (n > length)
             n = length;
-        uint8_t* data = n == 512 ? dst : v->buf->directory;
-        if (!readSector(v, firstSector(v, sCluster) + sector % v->spc, data))
+        uint8_t* data = n >= 512 ? dst : v->buf->directory;
+        if (!readSectors(v, firstSector(v, sCluster) + within, data, count))
             return 0;
         if (data != dst)
             for (uint32_t i = 0; i < n; ++i)

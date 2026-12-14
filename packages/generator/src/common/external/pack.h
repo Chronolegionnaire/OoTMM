@@ -18,7 +18,8 @@ typedef struct
     uint32_t track, block, sector;
 } PackBlock;
 
-typedef int (*ReadSector)(uint32_t lba, uint8_t* dst);
+#define PACK_SD_BATCH 4
+typedef int (*ReadSectors)(uint32_t lba, uint8_t* dst, uint32_t count);
 
 typedef struct
 {
@@ -31,12 +32,15 @@ typedef struct
     };
     uint8_t directory[512];
     uint8_t fat[512];
+    uint8_t dma[512 * PACK_SD_BATCH];
+    uint32_t crc[256];
 } PackBuffer;
 
 int Pack_Validate(const PackBuffer* buf, const uint8_t* descriptor);
-int Pack_ReadFat32(PackBuffer* buf, const uint8_t* descriptor, ReadSector read);
+int Pack_ReadFat32(PackBuffer* buf, const uint8_t* descriptor, ReadSectors read);
 int Pack_ReadSdRange(uint8_t* dst, uint32_t offset, uint32_t length);
 int Pack_Locate(uint32_t offset, PackBlock* block);
+void Pack_InitCrc(PackBuffer* buf);
 uint32_t Pack_Crc(const uint8_t* p, uint32_t size);
 
 #endif

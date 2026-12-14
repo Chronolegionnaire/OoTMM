@@ -2,8 +2,12 @@
 
 #if defined(GAME_OOT)
 #define PAYLOAD_OFF 0x08
+#define MAIN_CALL 0x80000624
+#define GAME_MAIN 0x800a1c50
 #else
 #define PAYLOAD_OFF 0x10
+#define MAIN_CALL 0x8008036c
+#define GAME_MAIN 0x80174bf0
 #endif
 
 PATCH_START LOADER_ADDR
@@ -29,15 +33,11 @@ PATCH_START LOADER_ADDR
 
 #if defined(GAME_MM)
   /* MM's DMARomToRam does not inval icache */
-  move  a0,s0
+  li    a0,PAYLOAD_RAM
   move  a1,s1
   jal   osInvalICache
    nop
 #endif
-
-  /* Init */
-  jal comboInit
-   nop
 
   /* Return */
   lw    s1,0x0c(sp)
@@ -48,3 +48,18 @@ PATCH_START LOADER_ADDR
   jr ra
    nop
 PATCH_END
+
+PATCH_START MAIN_CALL
+  jal comboMain
+PATCH_END
+
+comboMain:
+  addiu sp,-0x18
+  sw    ra,0x14(sp)
+  sw    a0,0x10(sp)
+  jal   comboInit
+   nop
+  lw    a0,0x10(sp)
+  lw    ra,0x14(sp)
+  j     GAME_MAIN
+   addiu sp,0x18

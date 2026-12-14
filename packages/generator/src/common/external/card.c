@@ -37,16 +37,16 @@ static int scWait(void)
     return 0;
 }
 
-static int scRead(uint32_t lba, uint8_t* dst)
+static int scRead(uint32_t lba, uint8_t* dst, uint32_t count)
 {
     Pack_RegWrite(SC_DATA0, lba);
     Pack_RegWrite(SC_CMD, 'I');
     if (!scWait())
         return 0;
     Pack_RegWrite(SC_DATA0, SC_BUFFER);
-    Pack_RegWrite(SC_DATA1, 1);
+    Pack_RegWrite(SC_DATA1, count);
     Pack_RegWrite(SC_CMD, 's');
-    return scWait() && Pack_Dma(dst, SC_BUFFER, 512);
+    return scWait() && Pack_Dma(dst, SC_BUFFER, count * 512);
 }
 
 static int sX;
@@ -241,17 +241,8 @@ static int spiRead(uint32_t address, uint8_t* dst)
     return 0;
 }
 
-static int edRead(uint32_t lba, uint8_t* dst)
+static int edReadBlock(uint8_t* dst)
 {
-    if (Pack_TimedOut() || (!sHighCapacity && lba > 0x7fffff))
-        return 0;
-    uint32_t address = sHighCapacity ? lba : lba * 512;
-    if (sSpi)
-        return spiRead(address, dst);
-    if (!command(18, address))
-        return 0;
-
-    int ok = 0;
     mode(X_DATA_RD, 4);
     for (int n = 0; n < 65536 && !Pack_TimedOut(); ++n)
     {
@@ -260,18 +251,31 @@ static int edRead(uint32_t lba, uint8_t* dst)
         if (sX)
         {
             mode(X_DATA_RD, 16);
-            ok = Pack_Dma(dst, X_DMA, 512) && Pack_Dma(0, X_DMA, 8);
+            return Pack_Dma(dst, X_DMA, 512) && Pack_Dma(0, X_DMA, 8);
         }
-        else
-        {
-            mode(X_DATA_RD, 8);
-            for (int i = 0; i < 512; ++i)
-                dst[i] = readData();
-            for (int i = 0; i < 8; ++i)
-                readData();
-            ok = 1;
-        }
-        break;
+        mode(X_DATA_RD, 8);
+        for (int i = 0; i < 512; ++i)
+            dst[i] = readData();
+        for (int i = 0; i < 8; ++i)
+            readData();
+        return 1;
+    }
+    return 0;
+}
+
+static int edRead(uint32_t lba, uint8_t* dst, uint32_t count)
+{
+    if (Pack_TimedOut() || (!sHighCapacity && lba > 0x800000 - count))
+        return 0;
+    uint32_t address = sHighCapacity ? lba : lba * 512;
+    if (sSpi)
+        return spiRead(address, dst);
+    if (!command(18, address))
+        return 0;
+    while (count && edReadBlock(dst))
+    {
+        dst += 512;
+        --count;
     }
     if (!command(12, 0))
         return 0;
@@ -285,13 +289,13 @@ static int edRead(uint32_t lba, uint8_t* dst)
         readData();
     for (int i = 0; i < 65536 && !Pack_TimedOut(); ++i)
         if (readData() == 0xff)
-            return ok;
+            return count == 0;
     return 0;
 }
 
 static int sSummerCart;
 
-static int everDriveAccess(uint32_t lba, uint8_t* dst)
+static int everDriveAccess(uint32_t lba, uint8_t* dst, uint32_t count)
 {
     uint32_t base = sX ? 0x04600014 : 0x04600024;
     uint32_t timing[4] = { 4, sX ? 12 : 4, 7, 3 };
@@ -301,13 +305,13 @@ static int everDriveAccess(uint32_t lba, uint8_t* dst)
         saved[i] = Pack_RegRead(base + 4 * i);
         Pack_RegWrite(base + 4 * i, timing[i]);
     }
-    int ok = dst ? edRead(lba, dst) : edInit();
+    int ok = dst ? edRead(lba, dst, count) : edInit();
     for (int i = 0; i < 4; ++i)
         Pack_RegWrite(base + 4 * i, saved[i]);
     return ok;
 }
 
-static int cardSector(uint32_t lba, uint8_t* dst)
+static int cardTransfer(uint32_t lba, uint8_t* dst, uint32_t count)
 {
     if (Pack_TimedOut())
         return 0;
@@ -318,18 +322,28 @@ static int cardSector(uint32_t lba, uint8_t* dst)
         Pack_RegWrite(SC_KEY, 0);
         Pack_RegWrite(SC_KEY, 0x5f554e4c);
         Pack_RegWrite(SC_KEY, 0x4f434b5f);
-        ok = scRead(lba, dst);
+        ok = scRead(lba, dst, count);
         Pack_RegWrite(SC_KEY, ~0u);
     }
     else
     {
         uint32_t key = sX ? X_KEY : ED_KEY;
         Pack_RegWrite(key, sX ? 0xaa55 : 0x1234);
-        ok = everDriveAccess(lba, dst);
+        ok = everDriveAccess(lba, dst, count);
         Pack_RegWrite(key, 0);
     }
     Pack_Unlock();
     return ok;
+}
+
+static int cardSectors(uint32_t lba, uint8_t* dst, uint32_t count)
+{
+    if (count > 1 && (sSummerCart || sX) && cardTransfer(lba, dst, count))
+        return 1;
+    for (uint32_t i = 0; i < count; ++i)
+        if (!cardTransfer(lba + i, dst + 512 * i, 1))
+            return 0;
+    return 1;
 }
 
 static int detectEdx(void)
@@ -361,7 +375,7 @@ int Pack_ReadCard(PackBuffer* buf, const uint8_t* descriptor)
         {
             Pack_RegWrite(SC_DATA1, 1);
             Pack_RegWrite(SC_CMD, 'i');
-            ok = scWait() && Pack_ReadFat32(buf, descriptor, cardSector);
+            ok = scWait() && Pack_ReadFat32(buf, descriptor, cardSectors);
         }
         Pack_RegWrite(SC_KEY, ~0u);
         return ok;
@@ -372,7 +386,7 @@ int Pack_ReadCard(PackBuffer* buf, const uint8_t* descriptor)
     Pack_RegWrite(X_KEY, 0xaa55);
     sX = detectEdx();
     if (sX)
-        ok = everDriveAccess(0, 0) && Pack_ReadFat32(buf, descriptor, cardSector);
+        ok = everDriveAccess(0, 0, 0) && Pack_ReadFat32(buf, descriptor, cardSectors);
     Pack_RegWrite(X_KEY, 0);
     if (sX)
         return ok;
@@ -388,7 +402,7 @@ int Pack_ReadCard(PackBuffer* buf, const uint8_t* descriptor)
             sSpi = Pack_RegRead(ROM_TITLE + 4) != 0x20534420;
             Pack_RegWrite(ED_CART_CFG, 1);
         }
-        ok = everDriveAccess(0, 0) && Pack_ReadFat32(buf, descriptor, cardSector);
+        ok = everDriveAccess(0, 0, 0) && Pack_ReadFat32(buf, descriptor, cardSectors);
     }
     Pack_RegWrite(ED_KEY, 0);
     return ok;

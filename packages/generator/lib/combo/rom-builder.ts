@@ -135,6 +135,8 @@ export type RomFile = {
   voiceRanges?: { start: number; size: number }[];
   voiceRateCap?: number;
   externalSamples?: Map<number, Uint8Array>;
+  sequenceBank?: number;
+  menuMusic?: 'title' | 'fileSelect';
 };
 
 type AddFileArgs = Omit<RomFile, 'injected'>;
@@ -450,10 +452,21 @@ export class RomBuilder {
 
 
     /* Build extra DMA table */
+    const meta = new Uint8Array(ROM_META_SIZE);
+    const sorted = custom.slice().sort((a, b) => a.dma!.virtStart - b.dma!.virtStart);
+    const indexed = sorted.length > 16 && sorted.every(({ dma }, i) =>
+      dma!.virtStart < dma!.virtEnd && (i === 0 || sorted[i - 1].dma!.virtEnd <= dma!.virtStart));
+    const table = indexed ? sorted : custom;
+    if (indexed) {
+      const stride = Math.ceil(table.length / (64 * 16)) * 16;
+      bufWriteU32BE(meta, 0x20, stride);
+      for (let i = 1; i * stride < table.length; ++i)
+        bufWriteU32BE(meta, 0x20 + i * 4, table[i * stride].dma!.virtStart);
+    }
     const extraDmaBuffer = new Uint8Array(custom.length * 0x10);
     const extraDma = new DmaData(extraDmaBuffer);
-    for (let i = 0; i < custom.length; ++i) {
-      extraDma.write(i, custom[i].dma!);
+    for (let i = 0; i < table.length; ++i) {
+      extraDma.write(i, table[i].dma!);
     }
 
     /* Write extra DMA */
@@ -461,7 +474,6 @@ export class RomBuilder {
     this.out.set(extraDmaBuffer, extraDmaPaddr);
 
     /* Build meta */
-    const meta = new Uint8Array(ROM_META_SIZE);
     const payloadOot = this.fileByName('oot/payload')!;
     const payloadMm = this.fileByName('mm/payload')!;
     bufWriteU32BE(meta, 0x00, extraDmaPaddr);

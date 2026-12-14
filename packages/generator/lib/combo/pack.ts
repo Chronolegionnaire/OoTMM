@@ -354,7 +354,7 @@ export async function pack(args: PackArgs): Promise<PackOutput> {
     await prepareStorage(builder, message => monitor.log(message));
     monitor.log("Pack: Finishing up ROM");
     const assets = external ? await buildAssetPack(builder, patchfile.symbols) : null;
-    const packed = await builder.run(PREFER_RAW);
+    const packed = await builder.run(assets ? [...assets.menuFiles, ...PREFER_RAW] : PREFER_RAW);
     if (assets) {
       const local = builder.allFiles().filter(f => f.external && f.externalAddress === undefined && f.type !== 'dummy');
       if (local.length)

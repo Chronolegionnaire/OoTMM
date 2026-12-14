@@ -87,7 +87,10 @@ static void dmaLookupAltRemember(const DmaEntry* entry, u32 table, u32 count, u3
 static int dmaLookupAlt(DmaEntry* buf, u32 dmaAddr, u32 dmaCount, u32 dmaFlag, u32 vromAddr)
 {
     const DmaEntry* e;
-    ALIGNED(16) DmaEntry sTmpDmaEntries[16];
+    ALIGNED(16) union {
+        DmaEntry entries[16];
+        u32 pages[64];
+    } tmp;
     u32 rawVromAddr;
     u32 offset;
 
@@ -97,13 +100,26 @@ static int dmaLookupAlt(DmaEntry* buf, u32 dmaAddr, u32 dmaCount, u32 dmaFlag, u
         return 0;
     rawVromAddr = vromAddr & ~dmaFlag;
     offset = 0;
-    for (;;)
+    u32 end = dmaCount;
+    if (!dmaFlag && dmaCount > ARRAY_COUNT(tmp.entries))
     {
-        DMARomToRam((dmaAddr + offset * sizeof(DmaEntry)) | PI_DOM1_ADDR2, sTmpDmaEntries, sizeof(sTmpDmaEntries));
-        offset += ARRAY_COUNT(sTmpDmaEntries);
-        for (int i = 0; i < ARRAY_COUNT(sTmpDmaEntries); ++i)
+        DMARomToRam((COMBO_META_ROM + 0x20) | PI_DOM1_ADDR2, &tmp, sizeof(tmp));
+        u32 stride = tmp.pages[0];
+        if (stride && stride * ARRAY_COUNT(tmp.pages) >= dmaCount)
         {
-            e = sTmpDmaEntries + i;
+            for (u32 i = 1; offset + stride < end && tmp.pages[i] <= rawVromAddr; ++i)
+                offset += stride;
+            end = MIN(end, offset + stride);
+        }
+    }
+    while (offset < end)
+    {
+        u32 count = MIN(ARRAY_COUNT(tmp.entries), end - offset);
+        DMARomToRam((dmaAddr + offset * sizeof(DmaEntry)) | PI_DOM1_ADDR2, &tmp, count * sizeof(DmaEntry));
+        offset += count;
+        for (u32 i = 0; i < count; ++i)
+        {
+            e = tmp.entries + i;
 
             if (rawVromAddr == e->vstart || (rawVromAddr > e->vstart && rawVromAddr < e->vend))
             {
@@ -115,11 +131,8 @@ static int dmaLookupAlt(DmaEntry* buf, u32 dmaAddr, u32 dmaCount, u32 dmaFlag, u
                 return 1;
             }
         }
-
-        /* Didn't find the entry - try the next table */
-        if (offset >= dmaCount)
-            return 0;
     }
+    return 0;
 }
 
 int comboDmaLookup(DmaEntry* buf, u32 vromAddr)

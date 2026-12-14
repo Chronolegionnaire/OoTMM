@@ -1,4 +1,5 @@
 #include <combo.h>
+#include <combo/external.h>
 
 #define MM_AUDIO_RECLAIM                       0x00039000u
 #define MM_AUDIO_HEAP_SIZE                     (*(u32*)0x801E1104u)
@@ -14,12 +15,12 @@
 #define MM_SYSTEM_HEAP_RUN_INITS \
     ((void (*)(void))0x80086588u)
 
-static int Audio_ReclaimHeapTail(void)
+static int Audio_ReclaimHeapTail(u32 bytes)
 {
     s32 i;
     u32* temporarySampleCacheSize;
 
-    if (MM_AUDIO_HEAP_SIZE < MM_AUDIO_RECLAIM)
+    if (MM_AUDIO_HEAP_SIZE < bytes)
     {
         return 0;
     }
@@ -30,13 +31,13 @@ static int Audio_ReclaimHeapTail(void)
                                           i * MM_AUDIO_SPEC_SIZE +
                                           MM_AUDIO_SPEC_TEMP_SAMPLE_CACHE_OFF);
 
-        if (*temporarySampleCacheSize < MM_AUDIO_RECLAIM)
+        if (*temporarySampleCacheSize < bytes + 0x38000)
         {
             return 0;
         }
     }
 
-    MM_AUDIO_HEAP_SIZE -= MM_AUDIO_RECLAIM;
+    MM_AUDIO_HEAP_SIZE -= bytes;
 
     for (i = 0; i < MM_AUDIO_SPEC_COUNT; i++)
     {
@@ -44,10 +45,20 @@ static int Audio_ReclaimHeapTail(void)
                                           i * MM_AUDIO_SPEC_SIZE +
                                           MM_AUDIO_SPEC_TEMP_SAMPLE_CACHE_OFF);
 
-        *temporarySampleCacheSize -= MM_AUDIO_RECLAIM;
+        *temporarySampleCacheSize -= bytes;
     }
 
     return 1;
+}
+
+static int sReclaimed;
+
+void* External_ReserveAudio(u32 size)
+{
+    if (MM_AUDIO_HEAP_SIZE != 0x137f00u || !Audio_ReclaimHeapTail(MM_AUDIO_RECLAIM + size))
+        return NULL;
+    sReclaimed = 1;
+    return (void*)(MM_AUDIO_HEAP_END - MM_AUDIO_RECLAIM - size);
 }
 
 static void SystemHeap_InitMemoryReclaim(void* start, size_t size)
@@ -63,7 +74,7 @@ static void SystemHeap_InitMemoryReclaim(void* start, size_t size)
         return;
     }
 
-    if (!Audio_ReclaimHeapTail())
+    if (!sReclaimed && !Audio_ReclaimHeapTail(MM_AUDIO_RECLAIM))
     {
         MM_MALLOC_INIT(start, size);
         MM_SYSTEM_HEAP_RUN_INITS();

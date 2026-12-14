@@ -9,6 +9,7 @@
 #define ARRAY_COUNT(x) ((int)(sizeof(x) / sizeof(*(x))))
 #define GAMEMODE_NORMAL 0
 #define NA_BGM_NO_MUSIC 0x7f
+#define NA_BGM_DISABLED 0xffff
 typedef uint32_t u32;
 typedef uint16_t u16;
 typedef uint8_t u8;
@@ -19,11 +20,14 @@ typedef struct {
     struct { u8 seqId, natureAmbienceId, ambienceId; } sceneSequences;
 } PlayState;
 static struct { int isNight; } gSave;
-static struct { int gameMode; } gSaveContext;
+static struct { int gameMode; u8 seqId; } gSaveContext;
 static int gNightBgm = 1;
 static u16 active, loading;
 static int commands, stops;
 static void Audio_SetLoadingSequenceId(u32 seq) { loading = seq; }
+static int preloads;
+static u32 lastPreload;
+static void Audio_PreloadSequence(u32 seq, u32 player) { assert(player < 5); ++preloads; lastPreload = seq; }
 static u16 Audio_GetActiveSeqId(int player) { assert(!player); return active; }
 static void queue(u8 seq) { ++commands; active = seq; }
 #ifdef GAME_OOT
@@ -89,5 +93,24 @@ int main(void)
     gNightBgm = 0;
     Audio_NightScene(&play);
     assert(Audio_ResolveSceneSequence(active, 0) == active);
+    gNightBgm = 1;
+    preloads = 0;
+    active = 0xffff;
+    Audio_NightScene(&play);
+    assert(preloads == 0);
+    gSaveContext.seqId = 0xff;
+    active = 0x21;
+    Audio_NightScene(&play);
+    assert(preloads == 0);
+    active = 0xffff;
+    Audio_NightScene(&play);
+    assert(preloads == 1 && lastPreload == 0x83);
+    gSave.isNight = 0;
+    play.sceneSequences.seqId = 0x3f;
+    Audio_NightScene(&play);
+    assert(preloads == 2 && lastPreload == 0x3f);
+    play.sceneSequences.seqId = NA_BGM_NO_MUSIC;
+    Audio_NightScene(&play);
+    assert(preloads == 2);
     return 0;
 }

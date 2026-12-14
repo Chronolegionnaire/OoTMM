@@ -76,6 +76,10 @@ void Audio_NightScene(PlayState* play)
         play->sceneSequences.ambienceId = 0x13;
 #endif
     }
+    u8 seq = sRoute ? (u8)sRoute : sSceneBgm;
+    if ((sRoute || (seq > 1 && seq < NA_BGM_NO_MUSIC)) &&
+        gSaveContext.seqId == (u8)NA_BGM_DISABLED && Audio_GetActiveSeqId(0) == 0xffff)
+        Audio_PreloadSequence(seq, 0);
 }
 
 u32 Audio_ResolveSceneSequence(u32 seqId, u32 playerIndex)
@@ -90,6 +94,7 @@ u32 Audio_ResolveSceneSequence(u32 seqId, u32 playerIndex)
         sPlaying = route;
     }
     Audio_SetLoadingSequenceId(seqId);
+    Audio_PreloadSequence(seqId, playerIndex);
     return seqId;
 }
 

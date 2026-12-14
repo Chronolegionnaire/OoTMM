@@ -478,6 +478,8 @@ class MusicInjector {
       const bank = music.bankCustom ? this.addCustomBank(music.bankCustom) :
         (game === 'oot' ? music.bankIdOot! : music.bankIdMm!);
       const vrom = this.appendAudio(music.seq, `custom/music_night_${scene}`);
+      if (music.bankCustom)
+        this.builder.fileByNameRequired(`custom/music_night_${scene}`).sequenceBank = bank;
       const id = tables[game].add(scene, bank, vrom, music.seq.length);
       this.registerName((game === 'mm' ? 256 : 0) + id, music.name);
       this.writer.write(`${scene}: ${music.name} (${music.filename})`);
@@ -533,6 +535,17 @@ class MusicInjector {
         music.bankCustom.meta[1] = 0x01
       }
       customBankId = this.addCustomBank(music.bankCustom);
+      this.builder.fileByNameRequired(`custom/music_seq_${slot}`).sequenceBank = customBankId;
+    }
+
+    if (slot === 'OOT_TITLE' || slot === 'OOT_FILE_SELECT') {
+      const menu = slot === 'OOT_TITLE' ? 'title' : 'fileSelect';
+      this.builder.fileByNameRequired(`custom/music_seq_${slot}`).menuMusic = menu;
+      if (customBankId !== null) {
+        const bank = this.builder.fileByNameRequired(`custom/music_bank_${customBankId}`);
+        if (bank.menuMusic !== 'title')
+          bank.menuMusic = menu;
+      }
     }
 
     for (const id of entry.oot || []) {

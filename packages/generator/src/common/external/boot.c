@@ -11,6 +11,19 @@ extern void __osResetGlobalIntMask(u32);
 
 static u32 sPackDescriptor[4] __attribute__((section(".data"))) = { 0 };
 EXPORT_SYMBOL(EXTERNAL_PACK, sPackDescriptor);
+static u32 sBankSize __attribute__((section(".data"))) = 0;
+EXPORT_SYMBOL(EXTERNAL_BANK_SIZE, sBankSize);
+
+#if defined(GAME_OOT)
+void* External_ReserveAudio(u32 size)
+{
+    u32* heap = (u32*)0x8010a1b4;
+    if (*heap != 0xfff00 || size > PACK_AUDIO_MAX)
+        return NULL;
+    *heap -= size;
+    return (void*)(HEAP_BASE - size);
+}
+#endif
 
 static u32 sMask;
 static int sLive;
@@ -18,7 +31,7 @@ static char sStatus[] = "Pack DD 00000000";
 static const char* sMessage;
 static u32 sStart;
 static int sPiError;
-static ALIGNED(16) u8 sDma[512];
+static u8* sDma;
 
 static u32 count(void)
 {
@@ -89,10 +102,11 @@ void Pack_RegWrite(uint32_t address, uint32_t value)
 
 int Pack_Dma(u8* dst, uint32_t address, uint32_t size)
 {
-    if (size > sizeof(sDma) || !size || !waitPi())
+    if (size > 512 * PACK_SD_BATCH || !size || !waitPi())
         return 0;
-    osInvalDCache(sDma, sizeof(sDma));
-    IO_WRITE(PI_DRAM_ADDR_REG, (u32)sDma & 0x1fffffff);
+    u8* target = dst && !(((u32)dst | size) & 15) ? dst : sDma;
+    osInvalDCache(target, size);
+    IO_WRITE(PI_DRAM_ADDR_REG, (u32)target & 0x1fffffff);
     IO_WRITE(PI_CART_ADDR_REG, address);
     IO_WRITE(PI_WR_LEN_REG, size - 1);
     if (!waitPi())
@@ -101,7 +115,7 @@ int Pack_Dma(u8* dst, uint32_t address, uint32_t size)
         return 0;
     }
     IO_WRITE(PI_STATUS_REG, PI_STATUS_CLR_INTR);
-    if (dst)
+    if (dst && dst != target)
         memcpy(dst, sDma, size);
     return 1;
 }
@@ -113,9 +127,15 @@ void External_Init(void)
 
     const u8* descriptor = (const u8*)sPackDescriptor;
     sMessage = "Pack unavailable";
-    PackBuffer* buf = malloc(sizeof(PackBuffer));
-    if (!buf)
+    u32 size = sPackDescriptor[2];
+    if (size < 16 || size > 0x8000 || (size & 15) || sBankSize > (PACK_AUDIO_MAX - PACK_WORK_SIZE - size) / 2 || (sBankSize & 15))
         goto failed;
+    u8* memory = External_ReserveAudio(PACK_WORK_SIZE + size + 2 * sBankSize);
+    if (!memory)
+        goto failed;
+    PackBuffer* buf = (PackBuffer*)(memory + PACK_WORK_SIZE - sizeof(PackBuffer));
+    sDma = buf->dma;
+    Pack_InitCrc(buf);
 
     u32 mask = __osDisableInt();
     int ok = 0;
@@ -138,31 +158,25 @@ void External_Init(void)
     __osRestoreInt(mask);
     if (!ok || sPiError)
         goto failed;
-    u32 size = comboDmaLoadFile(NULL, PACK_INDEX);
-    if (size != sPackDescriptor[2] || size < 16 || size > 0x8000)
+    if (comboDmaLoadFile(NULL, PACK_INDEX) != size)
         goto failed;
-    uint32_t* index = malloc(size);
-    if (!index)
-        goto failed;
+    uint32_t* index = (uint32_t*)(memory + PACK_WORK_SIZE + 2 * sBankSize);
     comboDmaLoadFile(index, PACK_INDEX);
     if (Pack_Crc((const u8*)index, size) != sPackDescriptor[3] ||
         index[1] < PACK_START || index[1] > PACK_DISK_BYTES ||
         index[2] > size / 4 || index[3] > size / 16 ||
-        16 + index[2] * 4 + index[3] * 16 > size)
+        16 + index[2] * 4 + index[3] * 16 > size ||
+        (index[0] && (index[0] != 4 + index[2] + index[3] * 4 ||
+                      index[0] + PACK_BANK_COUNT * 2 > size / 4 || !sBankSize)))
         goto failed;
-    if (!Pack_StartWorker(index, disk))
-        goto failed;
+    Pack_StartWorker(index, disk, memory, sBankSize);
     sLive = 1;
-    if (disk)
-        free(buf);
     for (int i = 0; i < 8; ++i)
         sStatus[8 + i] = "0123456789abcdef"[(sPackDescriptor[3] >> (28 - 4 * i)) & 15];
     sMessage = sStatus;
     return;
 
 failed:
-    if (buf)
-        free(buf);
     Fault_AddHungupAndCrashImpl("External assets", sStatus[5] == 'S' ? "Try matching NDD in /OOTMM/" : "Check matching NDD file");
 }
 

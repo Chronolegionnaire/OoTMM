@@ -29,6 +29,8 @@ typedef struct
     OSMesgQueue queue;
     OSMesg messages[64];
     const uint32_t* index;
+    const uint32_t* banks[2];
+    u32 bankSize;
     int disk;
     unsigned next;
     u32 pending[4];
@@ -37,7 +39,17 @@ typedef struct
     ALIGNED(16) u8 stack[4096];
 } Worker;
 
+_Static_assert(sizeof(Worker) + sizeof(PackBuffer) <= PACK_WORK_SIZE, "External worker exceeds reserved memory");
 static Worker* sWorker;
+
+#if defined(DEBUG) && defined(GAME_OOT)
+volatile u32 gExternalReads;
+#endif
+
+static u8* bankBuffer(Worker* w, u32 slot)
+{
+    return (u8*)w + PACK_WORK_SIZE + slot * w->bankSize;
+}
 
 static Block* getBlock(u32 offset, PackBlock* b, int ahead)
 {
@@ -77,6 +89,9 @@ static Block* getBlock(u32 offset, PackBlock* b, int ahead)
     __osRestoreInt(mask);
     for (int i = 0; i < 2; ++i)
     {
+#if defined(DEBUG) && defined(GAME_OOT)
+        ++gExternalReads;
+#endif
         Pack_Begin();
         if (w->disk ? Pack_ReadDiskBlock(b, slot->data) :
                       Pack_ReadSdRange(slot->data, b->offset, b->length))
@@ -100,6 +115,18 @@ static void transfer(OSIoMesg* msg)
     u32 pos = msg->devAddr - PACK_TAG;
     u32 size = msg->size;
     u8* dst = msg->dramAddr;
+    const uint32_t* bank = NULL;
+    if (!dst)
+    {
+        Worker* w = sWorker;
+        bank = w->index + w->index[0] + 2 * (msg->devAddr - 0x60);
+        if (w->banks[size] == bank)
+            goto done;
+        w->banks[size] = NULL;
+        dst = bankBuffer(w, size);
+        pos = bank[0] - PACK_TAG;
+        size = bank[1];
+    }
     while (size)
     {
         PackBlock b;
@@ -117,7 +144,11 @@ static void transfer(OSIoMesg* msg)
         pos += n;
         size -= n;
     }
-    osWritebackDCache(msg->dramAddr, msg->size);
+    if (bank)
+        sWorker->banks[msg->size] = bank;
+    else
+        osWritebackDCache(msg->dramAddr, msg->size);
+done:
     osSendMesg(msg->hdr.retQueue, (OSMesg)msg, OS_MESG_NOBLOCK);
 }
 
@@ -148,19 +179,17 @@ static void run(void* arg)
     }
 }
 
-int Pack_StartWorker(const uint32_t* index, int disk)
+void Pack_StartWorker(const uint32_t* index, int disk, void* memory, uint32_t bankSize)
 {
-    Worker* w = malloc(sizeof(Worker));
-    if (!w)
-        return 0;
+    Worker* w = memory;
     memset(w, 0, sizeof(*w));
     sWorker = w;
     w->index = index;
+    w->bankSize = bankSize;
     w->disk = disk;
     osCreateMesgQueue(&w->queue, w->messages, ARRAY_COUNT(w->messages));
     osCreateThread(&w->thread, 23, run, w, w->stack + sizeof(w->stack), 11);
     osStartThread(&w->thread);
-    return 1;
 }
 
 void External_Read(u32 address, void* dst, u32 size)
@@ -175,6 +204,19 @@ void External_Read(u32 address, void* dst, u32 size)
     msg.size = size;
     osSendMesg(&sWorker->queue, &msg, OS_MESG_BLOCK);
     osRecvMesg(&done, NULL, OS_MESG_BLOCK);
+}
+
+void External_PreloadBank(u32 bank, u32 player)
+{
+    Worker* w = sWorker;
+    if (!w || !w->index[0] || bank < 0x60 || bank >= 0xf0)
+        return;
+    const uint32_t* range = w->index + w->index[0] + 2 * (bank - 0x60);
+    u32 slot = player != 0;
+    if (!range[1] || range[1] > w->bankSize || range[0] < PACK_TAG + PACK_START ||
+        range[0] > PACK_TAG + w->index[1] - range[1] || w->banks[slot] == range)
+        return;
+    External_Read(bank, NULL, slot);
 }
 
 static const VoiceSpan* findVoice(u32 address)
@@ -298,6 +340,36 @@ static s32 audioDma(OSPiHandle* handle, OSIoMesg* msg, s32 direction)
         return osEPiStartDma(handle, msg, direction);
 
     const VoiceSpan* clip = findVoice(addr);
+    if (!clip || clip->prefixEnd != clip->end)
+    {
+        Worker* w = sWorker;
+        for (int i = 0; i < 2; ++i)
+        {
+            const uint32_t* range = w->banks[i];
+            if (!range)
+                continue;
+            if (!clip)
+            {
+                if (msg->size > range[1] || addr - range[0] > range[1] - msg->size)
+                    continue;
+            }
+            else if (clip->end > range[0] + range[1] || clip->prefixEnd < range[0])
+                continue;
+            else if (addr < range[0])
+            {
+                if (addr + msg->size > clip->prefixEnd)
+                    break;
+                msg->devAddr = clip->rom + addr - clip->start;
+                return osEPiStartDma(handle, msg, direction);
+            }
+            u32 n = clip && clip->end - addr < msg->size ? clip->end - addr : msg->size;
+            memcpy(msg->dramAddr, bankBuffer(w, i) + (addr - range[0]), n);
+            if (n < msg->size)
+                memset((u8*)msg->dramAddr + n, 0, msg->size - n);
+            osWritebackDCache(msg->dramAddr, msg->size);
+            return osSendMesg(msg->hdr.retQueue, msg, OS_MESG_NOBLOCK);
+        }
+    }
     if (clip && (addr + msg->size <= clip->prefixEnd ||
                  (clip->prefixEnd == clip->end && msg->size <= 0x1000)))
     {

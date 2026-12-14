@@ -118,12 +118,19 @@ static int sector(uint32_t lba, uint8_t* b)
     return 1;
 }
 
+static int singleSector(uint32_t lba, uint8_t* dst, uint32_t count)
+{
+    assert(count == 1);
+    return sector(lba, dst);
+}
+
 static int fat(void)
 {
     reads = 0;
-    return Pack_ReadFat32(&buf, descriptor, sector);
+    return Pack_ReadFat32(&buf, descriptor, singleSector);
 }
 
+static uint32_t batchSize, batches, failBatch, commands;
 static uint32_t dd, sc, data, irq, active, transferred, lba, timedOut, polls, mounted;
 enum Interface { ED_X, ED_SD, ED_SPI };
 enum Card { SDHC, SDSC, SD_V1, MMC };
@@ -201,6 +208,7 @@ static void sdCommand(uint32_t value)
         break;
     case 17:
     case 18:
+        ++commands;
         assert(!reading && (cmd == 17) == (cart->bus == ED_SPI));
         assert(cart->card == SDHC || !(arg & 511));
         if (cart->bus == ED_SPI)
@@ -278,7 +286,15 @@ uint32_t Pack_RegRead(uint32_t address)
     case 0x1f800014: return cart && cart->bus == ED_X && !cart->boot && key == 0xaa55 ? 0xed640000 : 0;
     case 0x1f800010: return 6;
     case 0x1f808020: return sdResponse();
-    case 0x1f808028: return reading ? 0 : 0xff;
+    case 0x1f808028:
+        if (reading && pos == 520)
+        {
+            ++batches;
+            ++completed;
+            assert(sector(++lba, block));
+            pos = 0;
+        }
+        return reading ? 0 : 0xff;
     case 0x0804002c: return cart && key == 0x1234 ? cart->version : 0;
     case 0x08040018:
         if ((cfg & 24) == 8)
@@ -330,6 +346,7 @@ void Pack_RegWrite(uint32_t address, uint32_t value)
         active = value == 0xc0000000;
         break;
     case 0x1fff0004: data = value; break;
+    case 0x1fff0008: batchSize = value; break;
     case 0x1f808004: case 0x08040020:
         assert(!bootMapped);
         key = value;
@@ -371,8 +388,21 @@ int Pack_Dma(uint8_t* dst, uint32_t address, uint32_t size)
     }
     if (sc)
     {
-        assert(address == 0x1ffe0000 && size == 512);
-        return sector(lba, dst);
+        assert(address == 0x1ffe0000 && size == 512 * batchSize && batchSize && batchSize <= PACK_SD_BATCH);
+        ++commands;
+        if (batchSize > 1)
+        {
+            ++batches;
+            if (failBatch)
+            {
+                failBatch = 0;
+                return 0;
+            }
+        }
+        for (uint32_t i = 0; i < batchSize; ++i)
+            if (!sector(lba + i, dst + i * 512))
+                return 0;
+        return 1;
     }
     assert(active && address == 0x05000400 && size == 232);
     assert(PACK_OFFSET == 32 * 2 * 85 * 232);
@@ -407,11 +437,29 @@ static void checkGeometry(void)
 
 static void checkRanges(void)
 {
-    uint8_t bytes[1800];
-    reads = polls = completed = 0;
+    uint8_t bytes[2048];
+    reads = polls = completed = commands = batches = 0;
     assert(Pack_ReadCard(&buf, descriptor));
     assert(Pack_ReadSdRange(bytes, PACK_OFFSET + 99, sizeof(bytes)));
     assert(!memcmp(bytes, record + 99, sizeof(bytes)));
+    assert(Pack_ReadSdRange(bytes, PACK_OFFSET, sizeof(bytes)));
+    assert(!memcmp(bytes, record, sizeof(bytes)));
+    if (sc || cart->bus == ED_X)
+    {
+        assert(batches && commands < (uint32_t)reads);
+        if (sc)
+        {
+            failBatch = 1;
+            assert(Pack_ReadSdRange(bytes, PACK_OFFSET, sizeof(bytes)));
+            assert(!failBatch && !memcmp(bytes, record, sizeof(bytes)));
+        }
+    }
+    else
+        assert(!batches);
+    uint32_t beforeCommands = commands;
+    assert(Pack_ReadSdRange(bytes, PACK_OFFSET + 3 * 512, sizeof(bytes)));
+    assert(!memcmp(bytes, record + 3 * 512, 1024));
+    assert(commands - beforeCommands == (sc || cart->bus == ED_X ? 1u : 4u));
     assert(Pack_ReadSdRange(bytes, PACK_START + 97, 722));
     for (uint32_t offset = 0x800000; offset < PACK_DISK_BYTES; offset += 0x800000)
     {
